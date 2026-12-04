@@ -1,0 +1,368 @@
+---
+/**
+ * The manager's home: what needs doing today. Rendered at /dashboard for admins
+ * (members get their own home there). Reservation forms post back to /dashboard.
+ */
+
+import {
+  PiArrowRight,
+  PiBarcode,
+  PiCalendarDots,
+  PiCirclesThree,
+  PiClipboardText,
+  PiCurrencyCircleDollar,
+  PiEnvelopeSimple,
+  PiGift,
+  PiImages,
+  PiMapPin,
+  PiPlus,
+  PiQuestion,
+  PiQuotes,
+  PiSealCheck,
+  PiTextAa,
+  PiUsers,
+} from "react-icons/pi";
+import { PiConfetti, PiPackage, PiStar, PiWarning, PiWhatsappLogo } from "react-icons/pi";
+import Badge from "./Badge.astro";
+import Kpi from "../dashboard/Kpi.astro";
+import { requestCounts } from "../../lib/requests";
+import { passCounts } from "../../lib/passes";
+import { upcomingNeeds } from "../../lib/supplies";
+import { pendingContributions } from "../../lib/contributions";
+import { counts } from "../../lib/content";
+import {
+  PHASE,
+  adminEvents,
+  bookingStats,
+  getEvent,
+  listReservations,
+  amountDue,
+  whatsappLink,
+  type EventRow,
+} from "../../lib/bookings";
+import { price } from "../../data/site";
+import { countedSql, loyaltyConfig } from "../../lib/loyalty";
+import { formatDay } from "../../lib/dates";
+import { get } from "../../lib/db";
+import { checkInsToday, rewardsWaiting } from "../../lib/loyalty";
+
+
+const c = await counts();
+const [members, waiting, checkedIn] = await Promise.all([
+  get<{ total: number; fresh: number }>(
+    `SELECT count(*)::int AS total,
+            count(*) FILTER (WHERE created_at >= to_char(date_trunc('month', now() at time zone 'utc'), 'YYYY-MM-DD'))::int AS fresh
+     FROM users WHERE role = 'member'`,
+  ),
+  rewardsWaiting(),
+  checkInsToday(),
+]);
+const loyalty = await loyaltyConfig();
+const circlesMonth =
+  (
+    await get<{ n: number }>(
+      `SELECT COUNT(*)::int AS n FROM reservations r WHERE ${countedSql(loyalty.counts)} AND r.user_id IS NOT NULL
+       AND ${loyalty.counts === "visit" ? "r.checked_in_at" : "r.updated_at"} >= to_char(date_trunc('month', now() at time zone 'utc'), 'YYYY-MM-DD')`,
+    )
+  )?.n ?? 0;
+const rewardsReady = waiting.reduce((n, m) => n + m.ready.reduce((k, r) => k + r.ready, 0), 0);
+const stats = await bookingStats();
+const upcoming = await adminEvents("upcoming");
+const pending = await listReservations({ status: "pending", when: "upcoming" });
+const drafts = await adminEvents("draft");
+
+const eventIds = [...new Set(pending.map((r) => r.event_id))];
+const events = new Map<number, EventRow | undefined>(
+  await Promise.all(eventIds.map(async (id) => [id, await getEvent(id)] as const)),
+);
+const eventFor = (id: number) => events.get(id)!;
+
+const fill = stats.capacity30 ? Math.round((stats.seatsBooked30 / stats.capacity30) * 100) : 0;
+
+type Kpi = {
+  href: string;
+  Icon: typeof PiUsers;
+  value: string;
+  unit?: string;
+  label: string;
+  note?: string;
+  fill?: number;
+  hero?: boolean;
+};
+
+const kpis: Kpi[] = [
+  {
+    href: "/dashboard/reservations?status=pending",
+    Icon: PiClipboardText,
+    value: String(stats.pending),
+    label: "New requests",
+    note: stats.pending ? "Waiting for you to confirm" : "All caught up",
+    hero: true,
+  },
+  {
+    href: "/dashboard/events",
+    Icon: PiCalendarDots,
+    value: String(stats.seatsBooked30),
+    unit: `/${stats.capacity30}`,
+    label: "Seats booked · next 30 days",
+    fill,
+  },
+  {
+    href: "/dashboard/events",
+    Icon: PiSealCheck,
+    value: String(upcoming.length),
+    label: "Upcoming events",
+    note: drafts.length ? `+ ${drafts.length} draft${drafts.length === 1 ? "" : "s"}` : "No drafts",
+  },
+  {
+    href: "/dashboard/reservations?when=all&status=all",
+    Icon: PiCurrencyCircleDollar,
+    value: String(stats.paidThisMonth),
+    unit: " DH",
+    label: "Paid this month",
+    note: "From reservations marked paid",
+  },
+  {
+    href: "/dashboard/members",
+    Icon: PiUsers,
+    value: String(members?.total ?? 0),
+    label: "Members",
+    note: members?.fresh ? `+${members.fresh} this month` : "No sign-ups this month",
+  },
+  {
+    href: "/dashboard/loyalty",
+    Icon: PiGift,
+    value: String(rewardsReady),
+    label: "Rewards to hand over",
+    note: waiting.length ? `${waiting.length} member${waiting.length === 1 ? "" : "s"} waiting` : "None waiting",
+  },
+  {
+    href: "/dashboard/scan",
+    Icon: PiBarcode,
+    value: String(checkedIn.length),
+    label: "Checked in today",
+    note: "Open the door scanner",
+  },
+  {
+    href: "/dashboard/loyalty",
+    Icon: PiCirclesThree,
+    value: String(circlesMonth),
+    label: "Circles filled this month",
+    note: loyalty.counts === "visit" ? "One per check-in" : "One per confirmed booking",
+  },
+];
+
+// What needs the team's attention beyond bookings.
+const [reqCounts, passStats, needs, contributions] = await Promise.all([requestCounts(), passCounts(), upcomingNeeds(14), pendingContributions()]);
+const shortSupplies = needs.filter((n) => n.need > n.in_stock);
+const attention = [
+  { href: "/dashboard/requests", Icon: PiConfetti, n: reqCounts.new, label: "private event request", plural: "private event requests", note: `${reqCounts.quoted} quote${reqCounts.quoted === 1 ? "" : "s"} waiting for an answer` },
+  { href: "/dashboard/supplies", Icon: shortSupplies.length ? PiWarning : PiPackage, n: shortSupplies.length, label: "supply short", plural: "supplies short", note: "for sessions in the next 14 days" },
+  { href: "/dashboard/passes", Icon: PiStar, n: passStats.waitlist, label: "on the Pass wait list", plural: "on the Pass wait list", note: `${passStats.active} active pass${passStats.active === 1 ? "" : "es"}` },
+  { href: contributions.photos || !contributions.reviews ? "/dashboard/wall" : "/dashboard/testimonials", Icon: PiImages, n: contributions.photos + contributions.reviews, label: "member post to approve", plural: "member posts to approve", note: `${contributions.photos} photo${contributions.photos === 1 ? "" : "s"} · ${contributions.reviews} review${contributions.reviews === 1 ? "" : "s"}` },
+];
+
+const siteLinks = [
+  { href: "/dashboard/wall", label: "The Wall", Icon: PiImages, count: c.wall },
+  { href: "/dashboard/testimonials", label: "Testimonials", Icon: PiQuotes, count: c.testimonials },
+  { href: "/dashboard/faq", label: "FAQ", Icon: PiQuestion, count: c.faqs },
+  { href: "/dashboard/locations", label: "Locations", Icon: PiMapPin, count: c.locations },
+  { href: "/dashboard/subscribers", label: "Mailing list", Icon: PiEnvelopeSimple, count: c.subscribers },
+  { href: "/dashboard/settings", label: "Site text", Icon: PiTextAa, count: undefined as number | undefined },
+];
+---
+
+<!-- KPIs: compact, one line each -->
+<ul class="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
+  {
+    kpis.map((k) => (
+      <li>
+        <Kpi Icon={k.Icon} value={k.value} unit={k.unit} label={k.label} href={k.href} fill={k.fill} hot={Boolean(k.hero) && Number(k.value) > 0} />
+      </li>
+    ))
+  }
+</ul>
+
+<!-- needs attention -->
+<section class="mt-6">
+  <p class="text-xs font-semibold tracking-[0.14em] text-wine-950/45 uppercase">Needs attention</p>
+  <ul class="mt-2 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
+    {
+      attention.map((a) => {
+        const Icon = a.Icon;
+        const hot = a.n > 0;
+        return (
+          <li>
+            <a
+              href={a.href}
+              class:list={[
+                "flex h-full items-center gap-3 rounded-2xl px-4 py-3 transition-colors",
+                hot ? "bg-wine-100 text-wine-900 hover:bg-wine-200" : "bg-cream-50 text-wine-900/70 ring-1 ring-wine-600/10 hover:bg-wine-50",
+              ]}
+            >
+              <span class:list={["grid size-8 shrink-0 place-items-center rounded-lg", hot ? "bg-wine-600 text-cream-100" : "bg-wine-50 text-wine-500"]}>
+                <Icon className="size-4" aria-hidden="true" />
+              </span>
+              <span class="min-w-0">
+                <span class="block text-sm font-semibold"><span class="font-display text-lg tabular-nums">{a.n}</span> {a.n === 1 ? a.label : a.plural}</span>
+                <span class="block text-xs text-wine-950/55">{a.note}</span>
+              </span>
+            </a>
+          </li>
+        );
+      })
+    }
+  </ul>
+</section>
+
+<div class="mt-6 grid gap-6 xl:grid-cols-[1.4fr_1fr]">
+  <!-- requests -->
+  <section class="min-w-0 rounded-3xl bg-cream-50 p-4 ring-1 ring-wine-600/10 sm:p-7">
+    <div class="flex items-center justify-between gap-4">
+      <div>
+        <h2 class="font-display flex items-center gap-2 text-2xl font-semibold text-wine-800">
+          New requests
+          {pending.length > 0 && <span class="rounded-full bg-wine-600 px-2.5 py-0.5 font-sans text-xs font-semibold text-cream-100 tabular-nums">{pending.length}</span>}
+        </h2>
+        <p class="text-sm text-wine-950/55">Confirm, then send the ready WhatsApp message.</p>
+      </div>
+      {
+        pending.length > 0 && (
+          <a
+            href="/dashboard/reservations?status=pending"
+            class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-wine-600/30 px-4 text-sm font-medium whitespace-nowrap text-wine-700 hover:bg-wine-600 hover:text-cream-100"
+          >
+            See all <PiArrowRight className="size-4" aria-hidden="true" />
+          </a>
+        )
+      }
+    </div>
+    {
+      pending.length ? (
+        <ul class="mt-4 divide-y divide-wine-600/10 overflow-hidden rounded-2xl ring-1 ring-wine-600/10">
+          {pending.slice(0, 6).map((r) => {
+            const e = eventFor(r.event_id);
+            const wa = whatsappLink(r.phone);
+            const initials = r.name.trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join("").toUpperCase();
+            return (
+              <li class="flex items-center gap-2 bg-white/60 px-3 py-3 sm:gap-3 sm:px-4" id={`res-${r.id}`}>
+                <span class="hidden size-9 shrink-0 place-items-center rounded-full bg-wine-100 text-xs font-bold text-wine-800 sm:grid" aria-hidden="true">
+                  {initials || "?"}
+                </span>
+                <div class="min-w-0 flex-1">
+                  <p class="flex items-baseline gap-2">
+                    <b class="truncate font-semibold text-wine-950">{r.name}</b>
+                    <span class="shrink-0 text-xs text-wine-950/50">
+                      {r.seats} {r.seats === 1 ? "seat" : "seats"}
+                    </span>
+                  </p>
+                  <a href={`/dashboard/events/${e.id}#res-${r.id}`} class="block truncate text-xs text-wine-700 hover:underline">
+                    {e.name} · {formatDay(e.date)}
+                  </a>
+                </div>
+                <span class="hidden shrink-0 font-display text-lg font-bold text-wine-800 tabular-nums sm:block">{price(amountDue(r, e.price))}</span>
+                {wa && (
+                  <a href={wa} target="_blank" rel="noopener" class="grid size-9 shrink-0 place-items-center rounded-full text-[#128c4a] hover:bg-[#128c4a]/10" title="WhatsApp">
+                    <PiWhatsappLogo className="size-5" aria-hidden="true" />
+                    <span class="sr-only">WhatsApp {r.name}</span>
+                  </a>
+                )}
+                <form method="post" class="shrink-0">
+                  <input type="hidden" name="intent" value="res-status" />
+                  <input type="hidden" name="id" value={r.id} />
+                  <input type="hidden" name="status" value="confirmed" />
+                  <input type="hidden" name="back" value="/dashboard" />
+                  <button class="inline-flex h-9 items-center rounded-full bg-wine-600 px-3 text-sm font-medium text-cream-100 transition-[background-color,transform] hover:bg-wine-700 active:scale-[0.97] sm:px-4">
+                    Confirm
+                  </button>
+                </form>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <div class="mt-5 rounded-2xl border-2 border-dashed border-wine-200 px-5 py-10 text-center">
+          <PiSealCheck className="mx-auto size-10 text-wine-300" aria-hidden="true" />
+          <p class="mt-3 font-medium text-wine-800">All caught up</p>
+          <p class="text-sm text-wine-950/55">New booking requests will appear here.</p>
+        </div>
+      )
+    }
+  </section>
+
+  <!-- coming up -->
+  <section class="min-w-0 rounded-3xl bg-cream-50 p-4 ring-1 ring-wine-600/10 sm:p-7">
+    <div class="flex items-center justify-between gap-4">
+      <div>
+        <p class="font-script text-xl text-wine-500">on the calendar</p>
+        <h2 class="font-display text-2xl font-semibold text-wine-800">Coming up</h2>
+      </div>
+      <a
+        href="/dashboard/events/new"
+        class="inline-flex h-9 items-center gap-1.5 rounded-full bg-wine-600 px-4 text-sm font-medium text-cream-100 hover:bg-wine-700"
+      >
+        <PiPlus className="size-4" aria-hidden="true" /> New
+      </a>
+    </div>
+    {
+      upcoming.length ? (
+        <ul class="mt-5 space-y-2">
+          {upcoming.slice(0, 8).map((e) => {
+            const taken = e.capacity - e.seats_left;
+            const phase = PHASE[e.phase];
+            return (
+              <li>
+                <a href={`/dashboard/events/${e.id}`} class="block rounded-2xl px-4 py-3.5 transition-colors hover:bg-wine-50">
+                  <span class="flex items-center justify-between gap-3">
+                    <b class="truncate font-semibold text-wine-900">{e.name}</b>
+                    <Badge label={phase.label} color={phase.color} soft={phase.soft} />
+                  </span>
+                  <span class="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-wine-950/55">
+                    {formatDay(e.date)} · {e.start_time} · {taken}/{e.capacity} seats
+                    {e.pending_count > 0 && (
+                      <em class="rounded-full bg-honey/30 px-2 text-xs font-semibold text-wine-900 not-italic">{e.pending_count} new</em>
+                    )}
+                  </span>
+                  <span class="mt-2.5 block h-1.5 overflow-hidden rounded-full bg-wine-100" aria-hidden="true">
+                    <span class="block h-full rounded-full bg-wine-600" style={`width:${Math.min(100, (taken / Math.max(1, e.capacity)) * 100)}%`} />
+                  </span>
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p class="mt-5 rounded-2xl border-2 border-dashed border-wine-200 px-5 py-8 text-center text-sm text-wine-950/60">
+          Nothing scheduled. New events appear on the public calendar once they are open.
+        </p>
+      )
+    }
+  </section>
+</div>
+
+<!-- website -->
+<section class="grain mt-8 rounded-3xl bg-wine-900 p-6 text-cream-100 sm:p-8">
+  <p class="font-script text-xl text-wine-300">the public site</p>
+  <h2 class="font-display text-2xl font-semibold">Edit the website</h2>
+  <ul class="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+    {
+      siteLinks.map((l) => {
+        const Icon = l.Icon;
+        return (
+          <li>
+            <a
+              href={l.href}
+              class="flex h-full flex-col gap-3 rounded-2xl bg-cream-200/8 p-4 ring-1 ring-cream-200/10 transition-colors hover:bg-cream-200 hover:text-wine-800"
+            >
+              <Icon className="size-6" aria-hidden="true" />
+              <span class="flex items-baseline justify-between gap-2 text-sm font-medium">
+                {l.label}
+                {typeof l.count === "number" && <span class="tabular-nums opacity-60">{l.count}</span>}
+              </span>
+            </a>
+          </li>
+        );
+      })
+    }
+  </ul>
+</section>

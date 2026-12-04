@@ -1,0 +1,433 @@
+---
+import StudioPage from "../../../layouts/StudioPage.astro";
+import Pass from "../../../components/member/Pass.astro";
+import { RESERVATION_STATUS, whatsappLink, type ReservationStatus } from "../../../lib/bookings";
+import { deleteUser, getUserRow, setActive, setPassword, updateUser, userBookings } from "../../../lib/users";
+import { adjustCircles, getMemberLoyalty, giveReward, memberPassCode, undoRedemption } from "../../../lib/loyalty";
+import { back, int } from "../../../lib/forms";
+import { ROLE_LABEL, ROLES, isAdmin, type Role } from "../../../lib/roles";
+
+const id = Number(Astro.params.id);
+const PAGE = `/dashboard/members/${id}`;
+const admin = Astro.locals.user!;
+// Managers look members up and handle circles and rewards; account details,
+// roles, passwords and deletion stay with the owner (admin).
+const owner = isAdmin(admin);
+const OWNER_ONLY = ["details", "password", "pause", "resume", "delete"];
+
+if (!Number.isInteger(id)) return Astro.redirect("/dashboard/members");
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const intent = String(form.get("intent") ?? "");
+  const field = (k: string) => String(form.get(k) ?? "");
+  const done = (res: { error?: string }, saved: string, to = PAGE) => Astro.redirect(back(to, res.error ? { error: res.error } : { saved }));
+  if (OWNER_ONLY.includes(intent) && !owner) return done({ error: "Only the studio owner (admin) can change account details." }, "");
+
+  switch (intent) {
+    case "details":
+      return done(
+        await updateUser(
+          id,
+          {
+            name: field("name"),
+            username: field("username"),
+            email: field("email"),
+            phone: field("phone"),
+            role: field("role") as Role,
+            active: form.get("active") === "on" ? 1 : 0,
+          },
+          admin.id,
+        ),
+        "Details saved.",
+      );
+    case "password":
+      return done(await setPassword(id, field("password")), "New password set. They've been signed out on their other devices.");
+    case "circles": {
+      const delta = int(form, "delta", { min: -100, max: 100 });
+      if (!delta) return done({ error: "Enter a number of circles between -100 and 100." }, "");
+      await adjustCircles(id, delta);
+      return done({}, `${delta > 0 ? "Added" : "Removed"} ${Math.abs(delta)} circle${Math.abs(delta) === 1 ? "" : "s"}.`);
+    }
+    case "give": {
+      const res = await giveReward(id, int(form, "milestone_id"), admin.id);
+      return done(res, `${res.title}: handed over.`);
+    }
+    case "undo-give":
+      await undoRedemption(int(form, "redemption_id"));
+      return done({}, "Hand-over undone. The reward is ready again.");
+    case "pause":
+      return done(await setActive(id, false, admin.id), "Account paused. They can't log in until you resume it.");
+    case "resume":
+      return done(await setActive(id, true, admin.id), "Account active again.");
+    case "delete": {
+      const res = await deleteUser(id, admin.id);
+      return done(res, "Account deleted. Their past bookings stay on the events.", res.error ? PAGE : "/dashboard/members");
+    }
+  }
+  return Astro.redirect(PAGE);
+}
+
+const person = await getUserRow(id);
+if (!person) return Astro.redirect(back("/dashboard/members", { error: "That account doesn't exist any more." }));
+
+const [loyalty, bookings] = await Promise.all([getMemberLoyalty(id), userBookings(id)]);
+const wa = whatsappLink(person.phone);
+const self = person.id === admin.id;
+const day = (d: string) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(new Date(`${d.slice(0, 10)}T12:00:00Z`));
+const status = (s: string) => RESERVATION_STATUS[s as ReservationStatus] ?? { label: s, color: "#4b5563", soft: "#f3f4f6" };
+---
+
+<StudioPage title={person.name} intro={`@${person.username} · joined ${day(person.created_at)}${self ? " · this is you" : ""}`}>
+  <p class="crumbs"><a href="/dashboard/members">← All users</a></p>
+
+  <div class="profile">
+    <div class="profile__main">
+      <section class="panel">
+        <div class="panel__head">
+          <h2>Details</h2>
+          <span class="chips">
+            <span class={`chip chip--${person.role}`}>{ROLE_LABEL[person.role as Role] ?? person.role}</span>
+            {!person.active && <span class="chip chip--paused">Paused</span>}
+          </span>
+        </div>
+        {!owner && <p class="muted">Only the studio owner can edit account details and roles.</p>}
+        <form method="post" class="form">
+          <input type="hidden" name="intent" value="details" />
+          <fieldset disabled={!owner} class="contents">
+          <div class="form__grid">
+            <label>Full name <input name="name" value={person.name} required maxlength="80" /></label>
+            <label>Username <input name="username" value={person.username} required maxlength="30" /></label>
+          </div>
+          <div class="form__grid">
+            <label>Email <input type="email" name="email" value={person.email} required maxlength="254" /></label>
+            <label>
+              Phone (WhatsApp)
+              {wa && <small><a href={wa} target="_blank" rel="noopener">Open WhatsApp</a></small>}
+              <input type="tel" name="phone" value={person.phone} maxlength="30" />
+            </label>
+          </div>
+          <div class="form__grid">
+            <label>
+              Role <small>Managers run the studio. Admins also manage people, money and the site.</small>
+              <select name="role" disabled={self}>
+                {ROLES.map((r) => (
+                  <option value={r} selected={person.role === r}>{ROLE_LABEL[r]}</option>
+                ))}
+              </select>
+              {self && <input type="hidden" name="role" value={person.role} />}
+            </label>
+            <label class="check">
+              <input type="checkbox" name="active" checked={person.active === 1} disabled={self} />
+              Can log in
+              {self && <input type="hidden" name="active" value="on" />}
+            </label>
+          </div>
+          <div class="actions"><button class="abtn">Save details</button></div>
+          </fieldset>
+        </form>
+      </section>
+
+      <section class="panel">
+        <div class="panel__head">
+          <h2>Bookings ({bookings.length})</h2>
+        </div>
+        {
+          bookings.length ? (
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>Workshop</th>
+                    <th>Date</th>
+                    <th>Code</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {bookings.map((b) => {
+                    const s = status(b.status);
+                    return (
+                      <tr>
+                        <td>
+                          <a href={`/dashboard/events/${b.event_id}`}>{b.event_name}</a>
+                          {b.seats > 1 && <span class="muted"> · {b.seats} seats</span>}
+                        </td>
+                        <td class="tabular">
+                          {day(b.date)} <span class="muted">{b.start_time}</span>
+                        </td>
+                        <td>
+                          <code>{b.code}</code>
+                        </td>
+                        <td>
+                          <span class="status" style={`background:${s.soft};color:${s.color}`}>
+                            {s.label}
+                          </span>
+                          {b.checked_in_at && <span class="muted"> · scanned {b.checked_in_at.slice(11, 16)}</span>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p class="empty">No bookings yet.</p>
+          )
+        }
+      </section>
+    </div>
+
+    <aside class="profile__side">
+      <section class="panel circles-panel">
+        <div class="circles-panel__count">
+          <b class="tabular">{loyalty.circles}</b>
+          <span>circle{loyalty.circles === 1 ? "" : "s"}</span>
+        </div>
+        <p class="muted">
+          {loyalty.attended} from check-ins{loyalty.bonus !== 0 && ` · ${loyalty.bonus > 0 ? "+" : ""}${loyalty.bonus} added by hand`}
+        </p>
+        <form method="post" class="circles-form">
+          <input type="hidden" name="intent" value="circles" />
+          <label>
+            Add or remove circles <small>For workshops before the site, or a correction. Use −1 to remove.</small>
+            <span class="row">
+              <input type="number" name="delta" min="-100" max="100" step="1" placeholder="+1" required />
+              <button class="abtn abtn--sm">Apply</button>
+            </span>
+          </label>
+        </form>
+
+        <h3 class="side-title">Rewards</h3>
+        <ul class="rewards">
+          {
+            loyalty.milestones.map((m) => (
+              <li>
+                <span>
+                  <b>{m.title}</b>
+                  <span class="muted"> · {m.circles}</span>
+                </span>
+                {m.ready > 0 ? (
+                  <form method="post">
+                    <input type="hidden" name="intent" value="give" />
+                    <input type="hidden" name="milestone_id" value={m.id} />
+                    <button class="abtn abtn--sm">Hand over{m.ready > 1 ? ` (${m.ready})` : ""}</button>
+                  </form>
+                ) : m.nextAt === null ? (
+                  <span class="tag">Given ✓</span>
+                ) : (
+                  <span class="muted tabular">{m.toGo} to go</span>
+                )}
+              </li>
+            ))
+          }
+        </ul>
+        {
+          loyalty.redemptions.length > 0 && (
+            <>
+              <h3 class="side-title">Handed over</h3>
+              <ul class="rewards">
+                {loyalty.redemptions.map((r) => (
+                  <li>
+                    <span>
+                      {r.title}
+                      <span class="muted"> · {day(r.created_at)}</span>
+                    </span>
+                    <form method="post">
+                      <input type="hidden" name="intent" value="undo-give" />
+                      <input type="hidden" name="redemption_id" value={r.id} />
+                      <button class="abtn abtn--ghost abtn--sm" data-confirm="Undo this hand-over?">
+                        Undo
+                      </button>
+                    </form>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )
+        }
+      </section>
+
+      <Pass variant="member" code={memberPassCode(person.id)} eyebrow="Member pass" title={person.name} details={[`@${person.username}`]} />
+
+      {owner && <section class="panel">
+        <h2>Password</h2>
+        <form method="post" class="form" autocomplete="off">
+          <input type="hidden" name="intent" value="password" />
+          <label>
+            New password <small>Signs them out everywhere. Share it privately.</small>
+            <input name="password" minlength="8" maxlength="200" required autocomplete="new-password" />
+          </label>
+          <div class="actions"><button class="abtn abtn--ghost abtn--sm">Set password</button></div>
+        </form>
+      </section>}
+
+      {
+        owner && !self && (
+          <section class="panel danger">
+            <h2>Account</h2>
+            <div class="actions">
+              {person.active ? (
+                <form method="post">
+                  <input type="hidden" name="intent" value="pause" />
+                  <button class="abtn abtn--ghost abtn--sm" data-confirm={`Pause ${person.name}'s account? They won't be able to log in.`}>
+                    Pause account
+                  </button>
+                </form>
+              ) : (
+                <form method="post">
+                  <input type="hidden" name="intent" value="resume" />
+                  <button class="abtn abtn--sm">Resume account</button>
+                </form>
+              )}
+              <form method="post">
+                <input type="hidden" name="intent" value="delete" />
+                <button class="abtn abtn--danger abtn--sm" data-hold data-confirm={`Delete ${person.name}'s account for good?`}>
+                  Hold to delete
+                </button>
+              </form>
+            </div>
+            <p class="muted">Deleting keeps their past bookings on the events, without the link to the account.</p>
+          </section>
+        )
+      }
+    </aside>
+  </div>
+</StudioPage>
+
+<style>
+  .crumbs {
+    margin: -0.75rem 0 1rem;
+  }
+
+  .crumbs a {
+    color: var(--burgundy);
+    font-weight: 600;
+    font-size: 0.88rem;
+  }
+
+  .profile {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
+    gap: 1.5rem;
+    align-items: start;
+  }
+
+  .profile__side {
+    display: grid;
+    gap: 1.5rem;
+  }
+
+  .profile__side > .panel {
+    margin-bottom: 0;
+  }
+
+  .chips {
+    display: flex;
+    gap: 0.3rem;
+  }
+
+  .chip {
+    padding: 2px 9px;
+    border-radius: var(--r-pill);
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+
+  .chip--admin {
+    background: var(--burgundy);
+    color: var(--parchment);
+  }
+
+  .chip--member {
+    background: var(--burgundy-tint);
+    color: var(--burgundy-dark);
+  }
+
+  .chip--paused {
+    background: #e5e7eb;
+    color: #4b5563;
+  }
+
+  .status {
+    padding: 2px 8px;
+    border-radius: var(--r-pill);
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .table a {
+    color: var(--burgundy-dark);
+  }
+
+  .circles-panel__count {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+  }
+
+  .circles-panel__count b {
+    font-family: var(--font-display);
+    font-size: 2.6rem;
+    line-height: 1;
+    color: var(--burgundy);
+  }
+
+  .circles-panel__count span {
+    font-weight: 600;
+  }
+
+  .circles-form {
+    margin: 1rem 0;
+  }
+
+  .row {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .side-title {
+    margin: 1rem 0 0.5rem;
+    font-family: var(--font-body);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--burgundy-deep);
+  }
+
+  .rewards {
+    display: grid;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .rewards li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    font-size: 0.9rem;
+  }
+
+  .tag {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--ok);
+    white-space: nowrap;
+  }
+
+  .danger .muted {
+    margin-top: 0.75rem;
+    font-size: 0.82rem;
+  }
+
+  @media (max-width: 960px) {
+    .profile {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

@@ -1,0 +1,106 @@
+---
+import { Image } from "astro:assets";
+import {
+  PiBabyCarriage,
+  PiBriefcase,
+  PiCake,
+  PiChampagne,
+  PiChatCircleDots,
+  PiCheckCircleFill,
+  PiConfetti,
+  PiMapPin,
+} from "react-icons/pi";
+import tote from "../../assets/totbag.jpeg";
+import beads from "../../assets/crochet1.jpeg";
+import { privateEvents, site } from "../../data/site";
+import LinkButton from "./LinkButton.astro";
+import SectionHead from "./SectionHead.astro";
+
+const s = Astro.locals.settings;
+const occasionIcons = [PiCake, PiChampagne, PiBabyCarriage, PiBriefcase, PiConfetti];
+---
+
+<section id="private" class="relative overflow-hidden bg-cream-100 py-24 sm:py-28 lg:py-32">
+  <div class="mx-auto grid max-w-7xl items-center gap-16 px-5 sm:px-8 lg:grid-cols-2">
+    <!-- copy -->
+    <div class="order-2 lg:order-1">
+      <SectionHead
+        script="on se déplace"
+        align="left"
+        lede="Birthdays, bridal showers, team days or a cosy night in. We bring the whole atelier to you, you just bring the girls."
+      >
+        Your party, our <span class="italic text-wine-500">craft table</span>
+      </SectionHead>
+
+      <ul class="mt-8 flex flex-wrap gap-2.5" aria-label="Occasions" data-reveal>
+        {
+          privateEvents.occasions.map((occasion, i) => {
+            const Icon = occasionIcons[i] ?? PiConfetti;
+            return (
+              <li class="inline-flex items-center gap-2 rounded-full border border-wine-600/20 bg-cream-50 px-4 py-2 text-sm font-medium text-wine-800">
+                <Icon className="size-4.5 text-wine-600" aria-hidden="true" />
+                {occasion}
+              </li>
+            );
+          })
+        }
+      </ul>
+
+      <ul class="mt-10 space-y-6">
+        {
+          privateEvents.points.map((point, i) => (
+            <li class="flex gap-4" data-reveal style={`--delay:${i * 90}ms`}>
+              <PiCheckCircleFill className="mt-0.5 size-7 shrink-0 text-wine-600" aria-hidden="true" />
+              <div>
+                <h3 class="font-display text-xl font-semibold text-wine-800">{point.title}</h3>
+                <p class="mt-1 leading-relaxed text-wine-950/65">{point.body}</p>
+              </div>
+            </li>
+          ))
+        }
+      </ul>
+
+      <div class="mt-10 flex flex-wrap items-center gap-3" data-reveal>
+        <LinkButton href="/private" size="lg">
+          <PiChatCircleDots className="size-5" aria-hidden="true" /> Plan my event
+        </LinkButton>
+        <p class="max-w-xs text-sm text-wine-950/60">{s.private_note}</p>
+      </div>
+    </div>
+
+    <!-- photos -->
+    <div class="relative order-1 mx-auto w-full max-w-xl lg:order-2" data-reveal>
+      <!-- speech-bubble sticker -->
+      <div class="absolute -top-5 left-2 z-10 -rotate-6" aria-hidden="true">
+        <span class="font-script relative block rounded-[1.4rem] bg-cream-50 px-5 py-2.5 text-2xl font-bold text-wine-600 shadow-lg ring-2 ring-wine-600">
+          Salut girlies!
+          <span class="absolute -bottom-2.5 left-8 size-5 rotate-45 bg-cream-50 ring-2 ring-wine-600 [clip-path:polygon(100%_0,100%_100%,0_100%)]"></span>
+        </span>
+      </div>
+      <div class="dots pointer-events-none absolute -right-4 -bottom-6 h-28 w-36 text-wine-300/70" aria-hidden="true"></div>
+      <div class="relative grid grid-cols-[1.3fr_1fr] items-end gap-4">
+        <Image
+          src={tote}
+          alt="Canvas tote bag hand-painted with grapefruit, hibiscus and pomegranate"
+          widths={[340, 520, 700]}
+          sizes="(min-width: 1024px) 300px, 55vw"
+          class="aspect-[3/4] w-full rounded-t-full rounded-b-[2rem] object-cover shadow-[0_30px_60px_-30px] shadow-wine-900/60"
+        />
+        <div class="space-y-4">
+          <div class="rounded-[2rem] bg-wine-600 p-6 text-cream-100 shadow-xl">
+            <PiMapPin className="size-7 text-cream-200" aria-hidden="true" />
+            <p class="font-display mt-3 text-2xl leading-tight font-semibold">We come to you</p>
+            <p class="mt-1 text-sm text-cream-200/80">Anywhere in {site.city}</p>
+          </div>
+          <Image
+            src={beads}
+            alt="A crochet mesh bag in progress on a table"
+            widths={[240, 400, 560]}
+            sizes="(min-width: 1024px) 220px, 40vw"
+            class="aspect-square w-full rounded-[2rem] object-cover shadow-lg"
+          />
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

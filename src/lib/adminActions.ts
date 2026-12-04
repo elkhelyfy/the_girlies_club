@@ -19,13 +19,14 @@ import {
 } from "./bookings";
 import { FormError, date, flag, int, oneOf, text, time } from "./forms";
 import { imageFromForm } from "./images";
+import { exec } from "./db";
 
 const TONE_KEYS = Object.keys(TONES) as (keyof typeof TONES)[];
 
-/** Only ever bounce back inside /admin. */
+/** Only ever bounce back inside the dashboard. */
 export function safeBack(form: FormData, fallback: string): string {
   const back = String(form.get("back") ?? "");
-  return back.startsWith("/admin") && !back.startsWith("//") ? back : fallback;
+  return back.startsWith("/dashboard") && !back.startsWith("//") ? back : fallback;
 }
 
 /** Adds ?saved= / ?error= to a path that may already have a query string. */
@@ -64,11 +65,23 @@ export async function eventFromForm(form: FormData, existing?: EventRow): Promis
     is_new: flag(form, "is_new"),
     status: oneOf(form, "status", EVENT_STATUS_KEYS, "draft"),
     location_id: locationId || null,
+    workshop_id: int(form, "workshop_id") || null,
+    visibility: oneOf(form, "visibility", ["public", "private"] as const, "public"),
     notes: text(form, "notes", { max: 2000 }),
   };
 }
 
 /* --- reservations ---------------------------------------------------------- */
+
+/** "Girlies Pass" payment: point the booking at her pass so it counts; any other payment unlinks it. */
+async function linkPass(reservationId: number, payment: string) {
+  await exec(
+    `UPDATE reservations SET pass_id = CASE WHEN ? = 'pass'
+       THEN (SELECT p.id FROM passes p WHERE p.user_id = reservations.user_id) ELSE NULL END
+     WHERE id = ?`,
+    [payment, reservationId],
+  );
+}
 
 function guestFromForm(form: FormData) {
   const name = text(form, "name", { max: 80, required: "Add her name." });
@@ -115,7 +128,9 @@ export async function handleReservationAction(form: FormData): Promise<{ saved?:
         return { saved: `${current.name}: ${RESERVATION_STATUS[status].label.replace(/ 🌸$/, "")}.` };
       }
       case "res-payment": {
-        await updateReservation(id, { payment: oneOf(form, "payment", PAYMENT_KEYS, current.payment) });
+        const payment = oneOf(form, "payment", PAYMENT_KEYS, current.payment);
+        await updateReservation(id, { payment });
+        await linkPass(id, payment);
         return { saved: `Payment updated for ${current.name}.` };
       }
       case "res-save": {
@@ -130,6 +145,7 @@ export async function handleReservationAction(form: FormData): Promise<{ saved?:
           source: oneOf(form, "source", SOURCE_KEYS, current.source),
           admin_notes: text(form, "admin_notes", { max: 2000 }),
         });
+        await linkPass(id, oneOf(form, "payment", PAYMENT_KEYS, current.payment));
         return { saved: eventId !== current.event_id ? `${current.name} moved to another event.` : `${current.name} updated.` };
       }
       case "res-delete": {

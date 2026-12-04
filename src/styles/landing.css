@@ -1,0 +1,46 @@
+/* ==========================================================================
+   the girlies club — landing page (Tailwind v4)
+
+   Only the landing layout imports this file, so Tailwind's preflight never
+   touches the admin or member area, which keep src/styles/global.css.
+
+   Brand tokens and shared helpers live in theme.css.
+   ========================================================================== */
+
+@import "tailwindcss";
+
+@import "./theme.css";
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 6rem;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply bg-cream-100 font-sans text-wine-950 antialiased;
+  }
+
+  ::selection {
+    @apply bg-wine-600 text-cream-100;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-wine-600;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+

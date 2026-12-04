@@ -5,18 +5,18 @@
 
 :root {
   /* --- brand colour ------------------------------------------------------ */
-  --coral: #ff8c8c;
-  --coral-deep: #f47070;
+  --coral: color-mix(in srgb, var(--burgundy) 62%, white);
+  --coral-deep: color-mix(in srgb, var(--burgundy) 80%, white);
   --lime: #e7f86f;
   --lime-bright: #e4fb53;
   --peri: #aebef4;
   --peri-soft: #bedbff;
-  --blush: #f9c8d1;
-  --pink-soft: #fccee8;
+  --blush: color-mix(in srgb, var(--burgundy) 20%, white);
+  --pink-soft: color-mix(in srgb, var(--burgundy) 13%, white);
   --amber: #ffb753;
   --amber-soft: #ffedd4;
   --butter: #fff186;
-  --hot-pink: #e60076;
+  --hot-pink: var(--burgundy-lift);
   --orange: #ff6900;
   --mint: #a4f4cf;
 
@@ -24,25 +24,34 @@
   /* --burgundy and --parchment are sampled straight off the logo artwork;
      everything else in the ramp is derived from them. */
   --burgundy: #b1023d;
-  --burgundy-dark: #4d0119;
-  --burgundy-deep: #8a012f;
-  --burgundy-lift: #d21354;
-  --burgundy-rose: #e8547f;
-  --burgundy-tint: #fbe6ec;
+  --burgundy-dark: color-mix(in srgb, var(--burgundy) 43.5%, black);
+  --burgundy-deep: color-mix(in srgb, var(--burgundy) 78%, var(--burgundy-dark));
+  --burgundy-lift: oklch(from var(--burgundy) calc(l + 0.07) calc(c + 0.02) h);
+  --burgundy-rose: oklch(from var(--burgundy) calc(l + 0.17) calc(c - 0.03) h);
+  --burgundy-tint: color-mix(in srgb, var(--burgundy) 10%, white);
   --parchment: #f8eacd;
   --parchment-70: rgba(248, 234, 205, 0.72);
   --parchment-line: rgba(248, 234, 205, 0.18);
 
+  /* --- status: semantic, readable on light. Danger is deliberately NOT
+     burgundy so errors / destructive actions never read as brand. -------- */
+  --ok: #15803d;
+  --ok-soft: #dcfce7;
+  --warn: #92400e;
+  --warn-soft: #fef3c6;
+  --danger: #b42318;
+  --danger-soft: #fee4e2;
+
   /* --- neutrals ---------------------------------------------------------- */
   --night: var(--burgundy-dark);
-  --night-lift: #64062a;
+  --night-lift: color-mix(in srgb, var(--burgundy-dark) 80%, var(--burgundy));
   --ink: #0a0a0a;
   --ink-70: rgba(0, 0, 0, 0.7);
   --ink-60: rgba(0, 0, 0, 0.6);
   --ink-40: rgba(0, 0, 0, 0.4);
   --paper: #ffffff;
   --cream: #fff7ed;
-  --rose-mist: #fdf2f8;
+  --rose-mist: color-mix(in srgb, var(--burgundy) 4%, white);
 
   /* --- surfaces ---------------------------------------------------------- */
   --page-wash: linear-gradient(160deg, var(--burgundy-tint) 0%, #fff7ed 55%, #ffffff 100%);
@@ -80,6 +89,16 @@
   --edge: 1.5px solid var(--ink);
   --lift: 0 2px 0 rgba(10, 10, 10, 1);
   --float: 0 18px 45px -20px rgba(77, 1, 25, 0.4);
+
+  /* --- shared surfaces: the landing page cards and the member area use the
+     same recipe, so a change here reaches both. ----------------------------- */
+  --card-bg: var(--paper);
+  --card-bg-warm: color-mix(in srgb, var(--cream) 45%, var(--paper));
+  --card-edge: var(--edge);
+  --card-radius: var(--r-lg);
+  --card-shadow: var(--float);
+  --hairline: 1px solid color-mix(in srgb, var(--burgundy) 14%, transparent);
+  --hairline-strong: 1px solid color-mix(in srgb, var(--burgundy) 28%, transparent);
 
   /* --- motion ------------------------------------------------------------ */
   /* The built-in keywords are too soft; these give UI motion some intent. */
@@ -263,54 +282,52 @@ ol {
   color: var(--ink-40);
 }
 
-/* ==========================================================================
-   motion — reveal on scroll (progressive enhancement)
-   ========================================================================== */
+/* Shared by the landing page and the member area ------------------------- */
 
-/* Gated on `.js` (set inline in <head>) so nothing stays invisible when
-   scripts fail or are blocked. */
-@media (prefers-reduced-motion: no-preference) {
-  .js [data-reveal] {
-    opacity: 0;
-    transform: translateY(16px);
-    transition:
-      opacity 0.6s var(--ease-out),
-      transform 0.6s var(--ease-out);
-    transition-delay: var(--reveal-delay, 0ms);
-  }
-
-  .js [data-reveal].is-in {
-    opacity: 1;
-    transform: none;
-  }
+/* A card: ink edge, big corners, burgundy-tinted float shadow. */
+.gc-card {
+  background: var(--card-bg);
+  border: var(--card-edge);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-shadow);
 }
 
-/* Hero intro is choreographed by GSAP (components/Motion.astro). Hide the
-   pieces until it takes over so they don't flash in their final state —
-   and if the script never runs, the failsafe shows them after 2s anyway. */
-@media (prefers-reduced-motion: no-preference) {
-  .js [data-hero],
-  .js [data-hero-line],
-  .js [data-hero-chip],
-  .js [data-hero-sticker],
-  .js [data-hero-ribbons] {
-    visibility: hidden;
-    animation: hero-failsafe 0s linear 2s forwards;
-  }
-
-  .js.gsap-ready [data-hero],
-  .js.gsap-ready [data-hero-line],
-  .js.gsap-ready [data-hero-chip],
-  .js.gsap-ready [data-hero-sticker],
-  .js.gsap-ready [data-hero-ribbons] {
-    animation: none;
-  }
+/* A small pill label: ink edge, uppercase display type. */
+.gc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.28rem 0.7rem;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-pill);
+  background: var(--parchment);
+  color: var(--burgundy-dark);
+  font-family: var(--font-body);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1.2;
 }
 
-@keyframes hero-failsafe {
-  to {
-    visibility: visible;
-  }
+.gc-chip--burgundy {
+  background: var(--burgundy);
+  color: var(--parchment);
+}
+
+.gc-chip--tint {
+  background: var(--burgundy-tint);
+  color: var(--burgundy);
+}
+
+/* A small uppercase label above a heading. */
+.gc-eyebrow {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--burgundy);
 }
 
 .sr-only {

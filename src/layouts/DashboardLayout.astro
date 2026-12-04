@@ -1,0 +1,24 @@
+---
+/**
+ * Picks the dashboard layout from the account's role: members get their own
+ * soft space (MemberLayout), the studio team gets the console (StudioLayout).
+ * Use it on pages every signed-in role can open, like Profile.
+ */
+import MemberLayout from "./MemberLayout.astro";
+import StudioLayout from "./StudioLayout.astro";
+import { isStaff } from "../lib/roles";
+
+interface Props {
+  title: string;
+  description?: string;
+}
+
+const { title, description } = Astro.props;
+const user = Astro.locals.user;
+if (!user) return Astro.redirect("/login?next=/dashboard");
+const Layout = isStaff(user) ? StudioLayout : MemberLayout;
+---
+
+<Layout title={title} description={description}>
+  <slot />
+</Layout>

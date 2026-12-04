@@ -1,0 +1,42 @@
+---
+/** Pill-shaped link styled as a button. */
+import { PiArrowRight } from "react-icons/pi";
+
+interface Props {
+  href: string;
+  variant?: "wine" | "cream" | "outline" | "outline-light";
+  size?: "md" | "lg" | "sm";
+  arrow?: boolean;
+  external?: boolean;
+  class?: string;
+}
+
+const { href, variant = "wine", size = "md", arrow = false, external = false, class: extra } = Astro.props;
+
+const variants = {
+  wine: "bg-wine-600 text-cream-100 shadow-[0_10px_30px_-12px] shadow-wine-700/70 hover:bg-wine-700",
+  cream: "bg-cream-200 text-wine-800 shadow-[0_10px_30px_-12px] shadow-wine-950/50 hover:bg-cream-50",
+  outline: "border-2 border-wine-600/80 text-wine-700 hover:bg-wine-600 hover:text-cream-100",
+  "outline-light": "border-2 border-cream-200/60 text-cream-100 hover:bg-cream-200 hover:text-wine-800",
+};
+const sizes = {
+  sm: "h-10 px-5 text-sm",
+  md: "h-12 px-6 text-[0.95rem]",
+  lg: "h-14 px-8 text-base",
+};
+---
+
+<a
+  href={href}
+  target={external ? "_blank" : undefined}
+  rel={external ? "noopener" : undefined}
+  class:list={[
+    "group inline-flex items-center justify-center gap-2 rounded-full font-medium whitespace-nowrap transition-[background-color,color,transform] duration-200 ease-(--ease-soft) active:scale-[0.97]",
+    variants[variant],
+    sizes[size],
+    extra,
+  ]}
+>
+  <slot />
+  {arrow && <PiArrowRight className="size-[1.1em] transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" />}
+</a>

@@ -1,0 +1,245 @@
+---
+/**
+ * "My workshops": a gallery of every table she came to, with her own photo as
+ * the cover once she shares one. Sharing a photo (for the wall) or a review
+ * happens in a modal. Tickets and the QR pass live in My bookings instead.
+ */
+import { PiCameraPlus, PiChatCircleText, PiCheckCircle, PiClock, PiFlowerTulip, PiImages } from "react-icons/pi";
+import MemberLayout from "../../layouts/MemberLayout.astro";
+import Pic from "../../components/ui/Pic.astro";
+import Kpi from "../../components/dashboard/Kpi.astro";
+import { cleanHandle } from "../../lib/content";
+import { FormError, back, int, text } from "../../lib/forms";
+import { storeUpload, UploadError } from "../../lib/images";
+import { allow } from "../../lib/limit";
+import { attendedWorkshops, myMakes, submitMake, submitReview } from "../../lib/contributions";
+import { shortDay, ui } from "../../lib/ui";
+
+const PAGE = "/dashboard/journey";
+const user = Astro.locals.user!;
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const intent = String(form.get("intent") ?? "");
+  try {
+    if (!allow(`journey:${user.id}`, 12, 60 * 60_000)) throw new FormError("That's a lot at once. Try again in a little while.");
+    if (intent === "photo") {
+      const file = form.get("photo");
+      if (!(file instanceof File) || file.size === 0) throw new FormError("Choose a photo of your piece.");
+      const image = await storeUpload(file);
+      const res = await submitMake(user.id, {
+        event_id: int(form, "event_id"),
+        image,
+        title: text(form, "title", { max: 80 }),
+        instagram: cleanHandle(text(form, "instagram", { max: 60 })) || user.username,
+        alt: text(form, "alt", { max: 200 }),
+      });
+      return Astro.redirect(back(PAGE, res.error ? { error: res.error } : { saved: "Photo sent! The team will add it to the wall soon." }));
+    }
+    if (intent === "review") {
+      const res = await submitReview(user.id, {
+        event_id: int(form, "event_id"),
+        quote: text(form, "quote", { max: 400, required: "Write a few words about the workshop." }),
+        name: text(form, "name", { max: 60 }) || user.name.split(/\s+/)[0],
+      });
+      return Astro.redirect(back(PAGE, res.error ? { error: res.error } : { saved: "Thank you! Your review is with the team." }));
+    }
+  } catch (e) {
+    if (e instanceof FormError || e instanceof UploadError) return Astro.redirect(back(PAGE, { error: e.message }));
+    throw e;
+  }
+  return Astro.redirect(PAGE);
+}
+
+const [attended, makes] = await Promise.all([attendedWorkshops(user.id), myMakes(user.id)]);
+const flash = { saved: Astro.url.searchParams.get("saved"), error: Astro.url.searchParams.get("error") };
+const firstName = user.name.trim().split(/\s+/)[0];
+// Her own photo of a workshop is the card's cover; otherwise the workshop's photo.
+const coverFor = (eventId: number) => makes.find((m) => m.event_id === eventId);
+const shared = attended.filter((w) => w.photo_status !== "none").length;
+const reviewed = attended.filter((w) => w.review_status !== "none").length;
+const onWall = makes.filter((m) => m.published).length;
+const STATUS = {
+  none: null,
+  pending: { label: "With the team", cls: "bg-cream-50/95 text-wine-800" },
+  published: { label: "Published", cls: "bg-[#dcfce7] text-[#15803d]" },
+} as const;
+const action =
+  "inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-medium transition-colors";
+---
+
+<MemberLayout title="My workshops" description="The workshops you came to, what you made and your reviews.">
+  <header class="flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <p class="font-script text-2xl text-wine-500">my makes</p>
+      <h1 class="font-display text-4xl leading-tight font-bold text-wine-800 sm:text-5xl">My workshops</h1>
+      <p class="mt-1 max-w-2xl text-sm text-wine-950/60">What you made at the table. Share a photo for the wall and a few words for the next girlies.</p>
+    </div>
+    <a href="/wall" class="inline-flex h-10 items-center gap-2 rounded-full border border-wine-600/30 px-4 text-sm font-medium text-wine-700 hover:bg-wine-600 hover:text-cream-100">
+      <PiImages className="size-4" aria-hidden="true" /> See the wall
+    </a>
+  </header>
+
+  {flash.saved && <p class="mt-5 rounded-2xl bg-[#dcfce7] px-4 py-3 text-sm font-medium text-[#15803d]" role="status">{flash.saved}</p>}
+  {flash.error && <p class="mt-5 rounded-2xl bg-[#fee4e2] px-4 py-3 text-sm font-medium text-[#b42318]" role="alert">{flash.error}</p>}
+
+  <div class="mt-5 grid grid-cols-3 gap-2.5 sm:gap-3">
+    <Kpi Icon={PiFlowerTulip} value={attended.length} label={attended.length === 1 ? "Table so far" : "Tables so far"} />
+    <Kpi Icon={PiImages} value={onWall} unit={`/${shared}`} label="Photos on the wall" />
+    <Kpi Icon={PiChatCircleText} value={reviewed} label={reviewed === 1 ? "Review" : "Reviews"} />
+  </div>
+
+  {
+    attended.length ? (
+      <ul class="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {attended.map((w) => {
+          const mine = coverFor(w.event_id);
+          const cover = mine?.image ?? w.image;
+          const photo = STATUS[w.photo_status];
+          const review = STATUS[w.review_status];
+          return (
+            <li class="flex flex-col overflow-hidden rounded-3xl bg-cream-50 ring-1 ring-wine-600/10" id={`event-${w.event_id}`}>
+              <div class="relative aspect-[4/3] bg-wine-100">
+                {cover ? (
+                  <Pic src={cover} alt={mine?.alt ?? w.alt} widths={[360, 560]} sizes="(min-width: 1280px) 30vw, (min-width: 640px) 45vw, 92vw" class="size-full object-cover" />
+                ) : (
+                  <div class="grid size-full place-items-center" aria-hidden="true">
+                    <PiFlowerTulip className="size-14 text-wine-300" />
+                  </div>
+                )}
+                {mine && <span class={`${ui.chip} absolute top-3 left-3 bg-wine-600 text-cream-100`}>My make</span>}
+                <div class="absolute right-3 bottom-3 flex flex-wrap justify-end gap-1.5">
+                  {photo && (
+                    <span class={`${ui.chip} ${photo.cls}`}>
+                      <PiImages className="size-3.5" aria-hidden="true" /> {photo.label}
+                    </span>
+                  )}
+                  {review && (
+                    <span class={`${ui.chip} ${review.cls}`}>
+                      <PiChatCircleText className="size-3.5" aria-hidden="true" /> {review.label}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div class="flex flex-1 flex-col p-4">
+                <p class="flex items-center gap-1.5 text-xs font-medium tracking-wide text-wine-500 uppercase">
+                  <PiClock className="size-3.5" aria-hidden="true" />
+                  {shortDay(w.date)} · <span lang="fr">{w.craft}</span>
+                </p>
+                <h2 class="font-display mt-1 text-lg leading-snug font-semibold text-wine-800">{w.event_name}</h2>
+
+                <div class="mt-auto flex flex-wrap gap-1 pt-3">
+                  <button type="button" class={`${action} bg-wine-600 text-cream-100 hover:bg-wine-700`} data-open-dialog={`photo-${w.event_id}`}>
+                    <PiCameraPlus className="size-4" aria-hidden="true" /> {w.photo_status === "none" ? "Share a photo" : "Add a photo"}
+                  </button>
+                  {w.review_status === "none" ? (
+                    <button type="button" class={`${action} text-wine-700 hover:bg-wine-100`} data-open-dialog={`review-${w.event_id}`}>
+                      <PiChatCircleText className="size-4" aria-hidden="true" /> Review
+                    </button>
+                  ) : (
+                    <span class={`${action} text-wine-950/55`}>
+                      <PiCheckCircle className="size-4" aria-hidden="true" /> Reviewed
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <dialog id={`photo-${w.event_id}`} class="j-dialog m-auto w-[min(480px,calc(100vw-2rem))] rounded-3xl border-0 bg-cream-50 p-0 text-wine-950 shadow-2xl" aria-labelledby={`photo-${w.event_id}-title`}>
+                <form method="post" enctype="multipart/form-data" class="space-y-4 p-6">
+                  <input type="hidden" name="intent" value="photo" />
+                  <input type="hidden" name="event_id" value={w.event_id} />
+                  <div>
+                    <p class={ui.eyebrow}>for the wall</p>
+                    <h3 id={`photo-${w.event_id}-title`} class={ui.h2}>
+                      {w.event_name}
+                    </h3>
+                  </div>
+                  <label class={ui.label}>
+                    Photo of your piece
+                    <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" required class="block w-full text-sm file:mr-3 file:rounded-full file:border-0 file:bg-wine-600 file:px-4 file:py-2 file:text-cream-100" />
+                  </label>
+                  <label class={ui.label}>
+                    Title <input name="title" maxlength="80" placeholder="My daisy glass" class={ui.input} />
+                  </label>
+                  <label class={ui.label}>
+                    Instagram <span class={ui.hint}>We credit you on the wall.</span>
+                    <input name="instagram" maxlength="60" placeholder={`@${user.username}`} class={ui.input} />
+                  </label>
+                  <div class="flex gap-2 pt-1">
+                    <button class={ui.btn}>Send to the team</button>
+                    <button type="button" class={ui.btnGhost} data-close-dialog>
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              </dialog>
+
+              {w.review_status === "none" && (
+                <dialog id={`review-${w.event_id}`} class="j-dialog m-auto w-[min(480px,calc(100vw-2rem))] rounded-3xl border-0 bg-cream-50 p-0 text-wine-950 shadow-2xl" aria-labelledby={`review-${w.event_id}-title`}>
+                  <form method="post" class="space-y-4 p-6">
+                    <input type="hidden" name="intent" value="review" />
+                    <input type="hidden" name="event_id" value={w.event_id} />
+                    <div>
+                      <p class={ui.eyebrow}>a few words</p>
+                      <h3 id={`review-${w.event_id}-title`} class={ui.h2}>
+                        How was {w.event_name}?
+                      </h3>
+                    </div>
+                    <label class={ui.label}>
+                      Your review
+                      <textarea name="quote" required maxlength="400" class={ui.textarea} placeholder="The pause café, the girls, the glass I took home…" />
+                    </label>
+                    <label class={ui.label}>
+                      Name shown <input name="name" maxlength="60" value={firstName} class={ui.input} />
+                    </label>
+                    <div class="flex gap-2 pt-1">
+                      <button class={ui.btn}>Send review</button>
+                      <button type="button" class={ui.btnGhost} data-close-dialog>
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                </dialog>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    ) : (
+      <div class={`${ui.empty} mt-6 bg-cream-50`}>
+        <PiFlowerTulip className="mx-auto size-10 text-wine-300" aria-hidden="true" />
+        <p class="mt-3 font-medium text-wine-800">Your first table is waiting</p>
+        <p class="mt-1">After your first workshop, it shows up here so you can share what you made.</p>
+        <a href="/dashboard/calendar" class={`${ui.btnSm} mt-5`}>Book a workshop</a>
+      </div>
+    )
+  }
+</MemberLayout>
+
+<style is:global>
+  .j-dialog::backdrop {
+    background: rgb(44 0 14 / 0.5);
+    backdrop-filter: blur(3px);
+  }
+</style>
+
+<script>
+  document.addEventListener("click", (event) => {
+    const target = event.target as Element;
+    const opener = target.closest<HTMLElement>("[data-open-dialog]");
+    if (opener) {
+      (document.getElementById(opener.dataset.openDialog!) as HTMLDialogElement | null)?.showModal();
+      return;
+    }
+    if (target.closest("[data-close-dialog]")) {
+      target.closest("dialog")?.close();
+      return;
+    }
+    if (target instanceof HTMLDialogElement) {
+      const r = target.getBoundingClientRect();
+      const e = event as MouseEvent;
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) target.close();
+    }
+  });
+</script>

@@ -1,12 +1,23 @@
 // @ts-check
 import { defineConfig, envField } from "astro/config";
-import netlify from "@astrojs/netlify";
+import node from "@astrojs/node";
+import react from "@astrojs/react";
+import tailwindcss from "@tailwindcss/vite";
 
 // https://astro.build/config
 export default defineConfig({
-  // Every page reads from Netlify Database, so render on request.
   output: "server",
-  adapter: netlify(),
+  adapter: node({
+    mode: "standalone",
+  }),
+
+  // React powers the interactive islands on the landing page (FAQ accordion,
+  // craft tabs, mobile menu). Tailwind is scoped to the landing stylesheet
+  // (src/styles/landing.css) so the admin and member area keep their own CSS.
+  integrations: [react()],
+  vite: {
+    plugins: [tailwindcss()],
+  },
 
   env: {
     schema: {

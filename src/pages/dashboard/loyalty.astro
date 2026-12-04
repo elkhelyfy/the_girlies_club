@@ -1,0 +1,633 @@
+---
+import StudioPage from "../../layouts/StudioPage.astro";
+import Kpi from "../../components/dashboard/Kpi.astro";
+import { PiArmchair, PiGift, PiHandHeart } from "react-icons/pi";
+import {
+  CARD_SIZES,
+  LOYALTY_COUNTS,
+  MAX_CIRCLES_GOAL,
+  REWARD_KINDS,
+  deleteMilestone,
+  isRewardKind,
+  loyaltyConfig,
+  saveLoyaltyConfig,
+  giveReward,
+  listMilestones,
+  recentRedemptions,
+  rewardsWaiting,
+  saveMilestone,
+  undoRedemption,
+} from "../../lib/loyalty";
+import { FormError, back, flag, int, text } from "../../lib/forms";
+import { isAdmin } from "../../lib/roles";
+import { get } from "../../lib/db";
+
+const PAGE = "/dashboard/loyalty";
+const admin = Astro.locals.user!;
+// Everyone on the team hands rewards over; only the owner changes the programme.
+const owner = isAdmin(admin);
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const intent = String(form.get("intent") ?? "");
+  if ((intent === "save" || intent === "delete" || intent === "card") && !owner) {
+    return Astro.redirect(back(PAGE, { error: "Only the studio owner (admin) can change the loyalty programme." }));
+  }
+  try {
+    if (intent === "card") {
+      await saveLoyaltyConfig({
+        cardSize: int(form, "card_size", { min: CARD_SIZES.min, max: CARD_SIZES.max, fallback: 10 }),
+        counts: String(form.get("counts")) === "visit" ? "visit" : "booking",
+      });
+      return Astro.redirect(back(PAGE, { saved: "Loyalty card saved. Members see the new card right away." }));
+    }
+    if (intent === "save") {
+      const id = int(form, "id") || null;
+      const circles = int(form, "circles", { min: 0, max: MAX_CIRCLES_GOAL });
+      if (circles < 1) throw new FormError(`Pick a number of circles between 1 and ${MAX_CIRCLES_GOAL}.`);
+      await saveMilestone(id, {
+        circles,
+        title: text(form, "title", { max: 80, required: "Give the reward a name." }),
+        description: text(form, "description", { max: 300 }),
+        emoji: text(form, "emoji", { max: 8 }) || "🎀",
+        repeats: flag(form, "repeats"),
+        kind: isRewardKind(form.get("kind")) ? (form.get("kind") as "gift" | "free_booking") : "gift",
+        active: id ? flag(form, "active") : 1,
+      });
+      return Astro.redirect(back(PAGE, { saved: id ? "Reward updated." : "Reward added. Members see it right away." }));
+    }
+    if (intent === "delete") {
+      await deleteMilestone(int(form, "id"));
+      return Astro.redirect(back(PAGE, { saved: "Reward deleted. Rewards already handed over stay in the history." }));
+    }
+    if (intent === "give") {
+      const res = await giveReward(int(form, "user_id"), int(form, "milestone_id"), admin.id);
+      return Astro.redirect(back(PAGE, res.error ? { error: res.error } : { saved: `${res.title}: handed over.` }));
+    }
+    if (intent === "undo-give") {
+      await undoRedemption(int(form, "id"));
+      return Astro.redirect(back(PAGE, { saved: "Hand-over undone. The reward is ready again." }));
+    }
+  } catch (e) {
+    if (e instanceof FormError) return Astro.redirect(back(PAGE, { error: e.message }));
+    throw e;
+  }
+  return Astro.redirect(PAGE);
+}
+
+const [milestones, waiting, recent, config, stats] = await Promise.all([
+  listMilestones({ includeInactive: true }),
+  rewardsWaiting(),
+  recentRedemptions(),
+  loyaltyConfig(),
+  get<{ month: number; free: number }>(
+    `SELECT COUNT(*) FILTER (WHERE created_at >= ?)::int AS month,
+       COUNT(*) FILTER (WHERE reservation_id IS NOT NULL)::int AS free
+     FROM loyalty_redemptions`,
+    [`${new Date().toISOString().slice(0, 7)}-01 00:00:00`],
+  ),
+]);
+
+// The card preview: which reward sits on which circle (first card).
+const onCard = new Map<number, { emoji: string; title: string; free: boolean }[]>();
+for (const m of milestones.filter((m) => m.active)) {
+  for (let at = m.circles; at <= config.cardSize; at += m.circles) {
+    onCard.set(at, [...(onCard.get(at) ?? []), { emoji: m.emoji, title: m.title, free: m.kind === "free_booking" }]);
+    if (!m.repeats) break;
+  }
+}
+const offCard = milestones.filter((m) => m.active && m.circles > config.cardSize);
+const kpis = [
+  { Icon: PiGift, label: "Rewards waiting", value: waiting.reduce((n, m) => n + m.ready.length, 0), note: `${waiting.length} member${waiting.length === 1 ? "" : "s"}` },
+  { Icon: PiHandHeart, label: "Given this month", value: stats?.month ?? 0, note: "handed over or used" },
+  { Icon: PiArmchair, label: "Free seats used", value: stats?.free ?? 0, note: "on online bookings" },
+];
+
+const when = (stamp: string) =>
+  new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(new Date(`${stamp.replace(" ", "T")}Z`));
+const EMOJIS = ["☕", "🧶", "✨", "🎀", "🌸", "🧁", "🎨", "🪡", "💐", "👜", "🍓", "💌"];
+---
+
+<StudioPage
+  title="Loyalty circles"
+  intro="Design the card members fill: how many circles it holds, what fills one, and what each number of circles earns (a gift, or a free seat that comes off their next booking)."
+>
+  <div class="mb-6 grid gap-2.5 sm:grid-cols-3 sm:gap-3">
+    {kpis.map((k) => <Kpi Icon={k.Icon} value={k.value} label={k.label} note={k.note} hot={k.label === "Rewards waiting" && Number(k.value) > 0} />)}
+  </div>
+
+  <section class="panel loyalty-card">
+    <div class="panel__head">
+      <h2>The loyalty card</h2>
+      <span class="muted">{LOYALTY_COUNTS[config.counts].label} fills one circle</span>
+    </div>
+
+    <div class="card-preview" aria-label={`A card of ${config.cardSize} circles`}>
+      <ol class="card-preview__circles" style={`--cols: ${config.cardSize <= 10 ? Math.min(config.cardSize, 5) : Math.ceil(config.cardSize / 2)}`}>
+        {
+          Array.from({ length: config.cardSize }, (_, i) => i + 1).map((n) => {
+            const marks = onCard.get(n);
+            return (
+              <li class:list={["dot", { "dot--reward": marks, "dot--free": marks?.some((m) => m.free) }]} title={marks?.map((m) => m.title).join(" · ")}>
+                {marks ? <span aria-hidden="true">{marks[0].emoji}</span> : <span class="tabular">{n}</span>}
+                {marks && <span class="sr-only">{n}: {marks.map((m) => m.title).join(", ")}</span>}
+              </li>
+            );
+          })
+        }
+      </ol>
+      <ul class="card-preview__legend">
+        {[...onCard.entries()].sort((a, b) => a[0] - b[0]).map(([n, marks]) => (
+          <li>
+            <b class="tabular">{n}</b> {marks.map((m) => `${m.emoji} ${m.title}`).join(" · ")}
+          </li>
+        ))}
+        {offCard.map((m) => (
+          <li class="muted">
+            <b class="tabular">{m.circles}</b> {m.emoji} {m.title} <small>(beyond this card)</small>
+          </li>
+        ))}
+        {onCard.size === 0 && offCard.length === 0 && <li class="muted">Add a reward below and it appears on the card.</li>}
+      </ul>
+    </div>
+
+    {
+      owner && (
+        <form method="post" class="form card-form">
+          <input type="hidden" name="intent" value="card" />
+          <div class="form__grid">
+            <label>
+              Circles on one card <small>{CARD_SIZES.min} to {CARD_SIZES.max}. When it's full, a new card starts.</small>
+              <input type="number" name="card_size" min={CARD_SIZES.min} max={CARD_SIZES.max} value={config.cardSize} required />
+            </label>
+          </div>
+          <fieldset class="counts">
+            <legend>What fills a circle?</legend>
+            {(Object.keys(LOYALTY_COUNTS) as (keyof typeof LOYALTY_COUNTS)[]).map((k) => (
+              <label class="check">
+                <input type="radio" name="counts" value={k} checked={config.counts === k} />
+                <span>
+                  <b>{LOYALTY_COUNTS[k].label}</b>
+                  <small>{LOYALTY_COUNTS[k].hint}</small>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <div class="actions"><button class="abtn">Save the card</button></div>
+        </form>
+      )
+    }
+  </section>
+
+  <section class="panel">
+    <div class="panel__head">
+      <h2>Rewards ({milestones.length})</h2>
+    </div>
+
+    <ol class="milestones">
+      {
+        milestones.map((m) => (
+          <li class:list={["milestone", { "is-off": !m.active }]}>
+            <details>
+              <summary>
+                <span class="milestone__circle tabular" aria-label={`${m.circles} circles`}>{m.circles}</span>
+                <span class="milestone__emoji" aria-hidden="true">{m.emoji}</span>
+                <span class="milestone__text">
+                  <b>{m.title}</b>
+                  <span class="muted">
+                    {m.repeats ? `Every ${m.circles} circles` : `Once, at ${m.circles} circles`} · {REWARD_KINDS[m.kind ?? "gift"].label}
+                    {!m.active && " · hidden"}
+                  </span>
+                </span>
+                <span class="milestone__edit">Edit</span>
+              </summary>
+              <form method="post" class="form milestone__form">
+                <input type="hidden" name="id" value={m.id} />
+                <div class="form__grid">
+                  <label>
+                    Circles needed
+                    <input type="number" name="circles" min="1" max={MAX_CIRCLES_GOAL} value={m.circles} required />
+                  </label>
+                  <label>
+                    Emoji
+                    <input name="emoji" value={m.emoji} maxlength="8" list="emoji-list" />
+                  </label>
+                </div>
+                <div class="form__grid">
+                  <label>
+                    Reward
+                    <input name="title" value={m.title} maxlength="80" required />
+                  </label>
+                  <label>
+                    What she gets
+                    <select name="kind">
+                      {(Object.keys(REWARD_KINDS) as (keyof typeof REWARD_KINDS)[]).map((k) => (
+                        <option value={k} selected={(m.kind ?? "gift") === k}>{REWARD_KINDS[k].label} · {REWARD_KINDS[k].hint}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <label>
+                  Description <small>What exactly the member gets.</small>
+                  <textarea name="description" maxlength="300" rows="2">{m.description}</textarea>
+                </label>
+                <label class="check">
+                  <input type="checkbox" name="repeats" checked={m.repeats === 1} />
+                  Earned again every {m.circles} circles
+                </label>
+                <label class="check">
+                  <input type="checkbox" name="active" checked={m.active === 1} />
+                  Visible to members
+                </label>
+                <div class="actions">
+                  <button class="abtn" name="intent" value="save">Save</button>
+                  <button class="abtn abtn--danger" name="intent" value="delete" data-hold data-confirm={`Delete “${m.title}”?`}>
+                    Hold to delete
+                  </button>
+                </div>
+              </form>
+            </details>
+          </li>
+        ))
+      }
+    </ol>
+    {milestones.length === 0 && <p class="empty">No rewards yet. Add the first one below.</p>}
+
+    <details class="add" open={milestones.length === 0}>
+      <summary class="abtn abtn--ghost abtn--sm">+ Add a reward</summary>
+      <form method="post" class="form add__form">
+        <input type="hidden" name="intent" value="save" />
+        <div class="form__grid">
+          <label>
+            Circles needed <small>e.g. 10 workshops</small>
+            <input type="number" name="circles" min="1" max={MAX_CIRCLES_GOAL} required placeholder="10" />
+          </label>
+          <label>
+            Emoji
+            <input name="emoji" maxlength="8" list="emoji-list" placeholder="🎀" />
+          </label>
+        </div>
+        <div class="form__grid">
+          <label>
+            Reward
+            <input name="title" maxlength="80" required placeholder="A free workshop" />
+          </label>
+          <label>
+            What she gets
+            <select name="kind">
+              {(Object.keys(REWARD_KINDS) as (keyof typeof REWARD_KINDS)[]).map((k) => (
+                <option value={k}>{REWARD_KINDS[k].label} · {REWARD_KINDS[k].hint}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <label>
+          Description
+          <textarea name="description" maxlength="300" rows="2" placeholder="One free seat at the workshop of your choice."></textarea>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="repeats" />
+          Earned again every time (10, 20, 30…)
+        </label>
+        <div class="actions"><button class="abtn">Add reward</button></div>
+      </form>
+    </details>
+
+    <datalist id="emoji-list">
+      {EMOJIS.map((e) => <option value={e} />)}
+    </datalist>
+  </section>
+
+  <div class="two">
+    <section class="panel">
+      <div class="panel__head">
+        <h2>Waiting to be handed over ({waiting.length})</h2>
+        <a class="abtn abtn--ghost abtn--sm" href="/dashboard/scan">Door scanner</a>
+      </div>
+      {
+        waiting.length ? (
+          <ul class="waiting">
+            {waiting.map((m) => (
+              <li>
+                <div>
+                  <a href={`/dashboard/members/${m.id}`}>
+                    <b>{m.name}</b>
+                  </a>{" "}
+                  <span class="muted">
+                    @{m.username} · {m.circles} circles
+                  </span>
+                </div>
+                <div class="waiting__rewards">
+                  {m.ready.map((r) => (
+                    <form method="post">
+                      <input type="hidden" name="intent" value="give" />
+                      <input type="hidden" name="user_id" value={m.id} />
+                      <input type="hidden" name="milestone_id" value={r.id} />
+                      <button class="abtn abtn--sm" title="Mark as handed over">
+                        {r.emoji} {r.title}
+                        {r.ready > 1 ? ` ×${r.ready}` : ""} · Hand over
+                      </button>
+                    </form>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p class="empty">Nobody is waiting for a reward.</p>
+        )
+      }
+    </section>
+
+    <section class="panel">
+      <div class="panel__head">
+        <h2>Recently handed over</h2>
+      </div>
+      {
+        recent.length ? (
+          <ul class="waiting">
+            {recent.map((r) => (
+              <li>
+                <div>
+                  <b>{r.title}</b>
+                  {r.round > 1 && <span class="muted"> · round {r.round}</span>}
+                  <br />
+                  <span class="muted">
+                    {r.name} · {when(r.created_at)}
+                  </span>
+                </div>
+                <form method="post">
+                  <input type="hidden" name="intent" value="undo-give" />
+                  <input type="hidden" name="id" value={r.id} />
+                  <button class="abtn abtn--ghost abtn--sm" data-confirm="Undo this hand-over? The reward becomes ready again.">
+                    Undo
+                  </button>
+                </form>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p class="empty">Nothing handed over yet.</p>
+        )
+      }
+    </section>
+  </div>
+</StudioPage>
+
+<style>
+  .card-preview {
+    display: grid;
+    gap: 1.25rem;
+    align-items: center;
+    padding: 1.25rem;
+    border-radius: 1.25rem;
+    background: linear-gradient(150deg, var(--burgundy) 0%, var(--burgundy-dark) 100%);
+    color: var(--parchment);
+  }
+
+  @media (min-width: 760px) {
+    .card-preview {
+      grid-template-columns: auto 1fr;
+    }
+  }
+
+  .card-preview__circles {
+    display: grid;
+    grid-template-columns: repeat(var(--cols), 48px);
+    gap: 0.6rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .dot {
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    border: 2px dashed color-mix(in srgb, var(--parchment) 55%, transparent);
+    border-radius: 50%;
+    font-size: 0.8rem;
+    color: color-mix(in srgb, var(--parchment) 70%, transparent);
+  }
+
+  .dot--reward {
+    border-style: solid;
+    border-color: var(--parchment);
+    background: color-mix(in srgb, var(--parchment) 18%, transparent);
+    font-size: 1.3rem;
+  }
+
+  .dot--free {
+    background: var(--parchment);
+  }
+
+  .card-preview__legend {
+    display: grid;
+    gap: 0.35rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.9rem;
+  }
+
+  .card-preview__legend b {
+    display: inline-grid;
+    place-items: center;
+    min-width: 1.8rem;
+    height: 1.8rem;
+    margin-right: 0.4rem;
+    border-radius: 50%;
+    background: var(--parchment);
+    color: var(--burgundy-dark);
+    font-size: 0.8rem;
+  }
+
+  .card-preview__legend .muted {
+    color: color-mix(in srgb, var(--parchment) 70%, transparent);
+  }
+
+  .card-form {
+    margin-top: 1.25rem;
+  }
+
+  .counts {
+    display: grid;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .counts legend {
+    margin-bottom: 0.4rem;
+    font-weight: 600;
+  }
+
+  .counts .check {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    padding: 0.7rem 0.9rem;
+    border: 1px solid color-mix(in srgb, var(--burgundy) 18%, transparent);
+    border-radius: var(--r-md);
+    cursor: pointer;
+  }
+
+  .counts .check:has(input:checked) {
+    border-color: var(--burgundy);
+    background: color-mix(in srgb, var(--burgundy) 6%, transparent);
+  }
+
+  .counts .check input {
+    flex: none;
+    width: 1.1rem !important;
+    height: 1.1rem;
+    margin-top: 0.2rem;
+    padding: 0 !important;
+    accent-color: var(--burgundy);
+  }
+
+  .counts .check span {
+    display: grid;
+    flex: 1;
+    text-align: left;
+  }
+
+  .card-form input[name="card_size"] {
+    max-width: 10rem;
+  }
+
+  .counts small {
+    color: var(--ink-60);
+  }
+
+  .milestones {
+    display: grid;
+    gap: 0.6rem;
+    margin: 0 0 1rem;
+    padding: 0;
+    list-style: none;
+  }
+
+  .milestone details {
+    border: 1px solid color-mix(in srgb, var(--burgundy) 18%, transparent);
+    border-radius: var(--r-md);
+    background: var(--paper);
+  }
+
+  .milestone.is-off details {
+    background: color-mix(in srgb, var(--ink) 3%, white);
+    opacity: 0.75;
+  }
+
+  .milestone summary {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    padding: 0.7rem 0.9rem;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .milestone summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .milestone__circle {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: var(--burgundy);
+    color: var(--parchment);
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 1.05rem;
+  }
+
+  .milestone__emoji {
+    font-size: 1.4rem;
+  }
+
+  .milestone__text {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .milestone__edit {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--burgundy);
+  }
+
+  .milestone details[open] .milestone__edit {
+    visibility: hidden;
+  }
+
+  .milestone__form,
+  .add__form {
+    padding: 0.25rem 0.9rem 1rem;
+  }
+
+  .add summary {
+    list-style: none;
+    cursor: pointer;
+  }
+
+  .add summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .add[open] summary {
+    margin-bottom: 0.75rem;
+  }
+
+  .add__form {
+    padding: 1rem;
+    border: 1px dashed color-mix(in srgb, var(--burgundy) 35%, transparent);
+    border-radius: var(--r-md);
+  }
+
+  .two {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 1.5rem;
+    align-items: start;
+  }
+
+  .two > .panel {
+    margin-bottom: 0;
+  }
+
+  .waiting {
+    display: grid;
+    gap: 0.75rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .waiting li {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    padding-bottom: 0.75rem;
+    border-bottom: var(--hairline);
+  }
+
+  .waiting a {
+    color: var(--burgundy-dark);
+  }
+
+  .waiting__rewards {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+</style>

@@ -1,0 +1,73 @@
+---
+/** The avatar menu in the top bar, styled for the role's layout. */
+import { PiCaretDown, PiCirclesThree, PiCrown, PiHouse, PiSignOut, PiStorefront, PiUserCircle } from "react-icons/pi";
+import { ROLE_LABEL, type Role } from "../../lib/roles";
+
+interface Props {
+  /** "light" on the member layout, "dark" on the studio layout. */
+  tone: "light" | "dark";
+  /** Shown under the name: circles for members, the role for the team. */
+  tag: string;
+}
+
+const { tone, tag } = Astro.props;
+const user = Astro.locals.user!;
+const role = user.role as Role;
+const dark = tone === "dark";
+const initials =
+  user.name
+    .trim()
+    .split(/\s+/)
+    .map((p) => p[0])
+    .slice(0, 2)
+    .join("")
+    .toUpperCase() || user.username.slice(0, 2).toUpperCase();
+const onAccount = Astro.url.pathname.startsWith("/dashboard/account");
+---
+
+<details class="relative" data-user-menu>
+  <summary
+    class:list={[
+      "flex cursor-pointer list-none items-center gap-1 rounded-full p-1 pr-2 [&::-webkit-details-marker]:hidden",
+      dark ? "hover:bg-cream-200/10" : "hover:bg-wine-100",
+    ]}
+    aria-label={`Account menu for ${user.name}`}
+  >
+    <span
+      class:list={[
+        "grid size-9 place-items-center rounded-full text-sm font-semibold",
+        role === "admin" ? "bg-honey text-wine-950" : role === "manager" ? "bg-cream-200 text-wine-800" : "bg-wine-600 text-cream-100",
+      ]}
+      aria-hidden="true"
+    >
+      {initials}
+    </span>
+    <PiCaretDown className="size-3.5 opacity-70" aria-hidden="true" />
+  </summary>
+  <div class="absolute right-0 z-50 mt-2 w-64 overflow-hidden rounded-2xl bg-cream-50 text-wine-900 shadow-[0_24px_50px_-20px] shadow-wine-950/50 ring-1 ring-wine-600/10">
+    <div class="border-b border-wine-600/10 px-4 py-3.5">
+      <p class="truncate font-semibold">{user.name}</p>
+      <p class="truncate text-sm text-wine-950/55">@{user.username}</p>
+      <span
+        class:list={[
+          "mt-2 inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold",
+          role === "member" ? "bg-wine-100 text-wine-700" : "bg-wine-950 text-honey",
+        ]}
+      >
+        {role === "member" ? <PiCirclesThree className="size-3.5" aria-hidden="true" /> : role === "admin" ? <PiCrown className="size-3.5" aria-hidden="true" /> : <PiStorefront className="size-3.5" aria-hidden="true" />}
+        {role === "member" ? tag : ROLE_LABEL[role]}
+      </span>
+    </div>
+    <div class="p-1.5">
+      <a href="/dashboard/account" aria-current={onAccount ? "page" : undefined} class="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm hover:bg-wine-100">
+        <PiUserCircle className="size-4.5 text-wine-500" aria-hidden="true" /> Profile
+      </a>
+      <a href="/" class="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm hover:bg-wine-100">
+        <PiHouse className="size-4.5 text-wine-500" aria-hidden="true" /> Public site
+      </a>
+      <a href="/logout" class="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm hover:bg-wine-100">
+        <PiSignOut className="size-4.5 text-wine-500" aria-hidden="true" /> Log out
+      </a>
+    </div>
+  </div>
+</details>

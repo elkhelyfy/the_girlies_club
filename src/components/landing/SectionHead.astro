@@ -1,0 +1,38 @@
+---
+/**
+ * Section heading: a handwritten eyebrow (the script "The" from the logo),
+ * a soft-serif title and an optional intro line.
+ */
+interface Props {
+  script: string;
+  lede?: string;
+  align?: "center" | "left";
+  tone?: "light" | "dark";
+  class?: string;
+}
+
+const { script, lede, align = "center", tone = "light", class: extra } = Astro.props;
+const dark = tone === "dark";
+---
+
+<header
+  data-reveal
+  class:list={["max-w-2xl", align === "center" ? "mx-auto text-center" : "text-left", extra]}
+>
+  <p class:list={["font-script text-2xl sm:text-3xl", dark ? "text-wine-300" : "text-wine-500"]}>{script}</p>
+  <h2
+    class:list={[
+      "font-display mt-1 text-4xl leading-[1.02] font-semibold tracking-tight text-balance sm:text-5xl lg:text-[3.5rem]",
+      dark ? "text-cream-200" : "text-wine-800",
+    ]}
+  >
+    <slot />
+  </h2>
+  {
+    lede && (
+      <p class:list={["mt-5 text-base leading-relaxed text-pretty sm:text-lg", dark ? "text-cream-200/75" : "text-wine-950/70"]}>
+        {lede}
+      </p>
+    )
+  }
+</header>

@@ -1,0 +1,74 @@
+---
+import { Image } from "astro:assets";
+import { PiCheckBold, PiCrown } from "react-icons/pi";
+import maker from "../../assets/story/maker.png";
+import { membership, price } from "../../data/site";
+import SectionHead from "./SectionHead.astro";
+
+const s = Astro.locals.settings;
+const monthly = Number.parseInt(s.membership_price, 10) || 0;
+---
+
+<section id="membership" class="relative bg-wine-50 py-24 sm:py-28 lg:py-32">
+  <div class="mx-auto max-w-6xl px-5 sm:px-8">
+    <SectionHead script={membership.eyebrow.toLowerCase()} lede="Two sessions a month, any craft you like. Same table, same girlies.">
+      Never run out of <span class="italic text-wine-500">things to make</span>
+    </SectionHead>
+
+    <article
+      data-reveal
+      class="grain mt-14 grid overflow-hidden rounded-[2.5rem] bg-wine-700 text-cream-100 shadow-[0_40px_80px_-40px] shadow-wine-900 md:grid-cols-[0.85fr_1.15fr]"
+    >
+      <div class="relative min-h-72">
+        <Image
+          src={maker}
+          alt="A maker laughing while holding up a pink and yellow crocheted blanket"
+          widths={[420, 700, 900]}
+          sizes="(min-width: 768px) 420px, 100vw"
+          class="absolute inset-0 size-full object-cover object-top"
+        />
+        <span class="absolute top-5 left-5 inline-flex items-center gap-1.5 rounded-full bg-cream-200 px-3.5 py-1.5 text-xs font-semibold tracking-wide text-wine-800 uppercase">
+          <PiCrown className="size-4" aria-hidden="true" />
+          {membership.badge}
+        </span>
+      </div>
+
+      <div class="p-8 sm:p-10 lg:p-12">
+        <p class="font-script text-3xl text-wine-200">{membership.chip}</p>
+        <h3 class="font-display mt-1 text-4xl font-semibold sm:text-5xl">{membership.name}</h3>
+
+        {
+          monthly > 0 && (
+            <p class="mt-5 flex items-baseline gap-2">
+              <span class="font-display text-5xl font-bold text-cream-200">{price(monthly)}</span>
+              <span class="text-cream-200/70">/ month</span>
+            </p>
+          )
+        }
+
+        <ul class="mt-8 grid gap-3.5 sm:grid-cols-2 sm:gap-x-6">
+          {
+            membership.benefits.map((b) => (
+              <li class="flex gap-3 text-[0.95rem] leading-snug text-cream-100/90">
+                <span class="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-cream-200 text-wine-700">
+                  <PiCheckBold className="size-3" aria-hidden="true" />
+                </span>
+                {b.text}
+              </li>
+            ))
+          }
+        </ul>
+
+        <div class="mt-10 flex flex-col gap-4 border-t border-cream-200/15 pt-8 sm:flex-row sm:items-center sm:justify-between">
+          <p class="text-sm text-cream-200/80">{s.membership_note}</p>
+          <a
+            href="/dashboard/pass"
+            class="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-full bg-cream-200 px-6 font-medium text-wine-800 transition-[background-color,transform] hover:bg-cream-50 active:scale-[0.97]"
+          >
+            <PiCrown className="size-5" aria-hidden="true" /> Join the list
+          </a>
+        </div>
+      </div>
+    </article>
+  </div>
+</section>

@@ -1,0 +1,53 @@
+---
+import { PiCheckCircleFill, PiFlowerTulipFill, PiInstagramLogo } from "react-icons/pi";
+import { closing, price } from "../../data/site";
+import LinkButton from "./LinkButton.astro";
+
+interface Props {
+  /** Cheapest upcoming seat, if any are on the calendar. */
+  fromPrice: number | null;
+}
+
+const { fromPrice } = Astro.props;
+const s = Astro.locals.settings;
+const fine = [fromPrice !== null ? `Seats from ${price(fromPrice)}.` : "", s.reschedule_policy].filter(Boolean).join(" ");
+---
+
+<section class="bg-cream-100 px-3 py-6 sm:px-6 sm:py-10">
+  <div
+    class="grain relative mx-auto max-w-7xl overflow-hidden rounded-[2.5rem] bg-wine-600 px-6 py-20 text-center text-cream-100 sm:rounded-[3rem] sm:px-12 sm:py-24"
+    data-reveal
+  >
+    <!-- decorative tulips -->
+    <PiFlowerTulipFill className="pointer-events-none absolute -top-6 -left-6 size-40 rotate-[-18deg] text-wine-500/50" aria-hidden="true" />
+    <PiFlowerTulipFill className="pointer-events-none absolute -right-8 -bottom-8 size-52 rotate-[16deg] text-wine-500/50" aria-hidden="true" />
+
+    <div class="relative mx-auto max-w-3xl">
+      <p class="font-script text-3xl text-wine-200 sm:text-4xl">see you at the table</p>
+      <h2 class="font-display mt-2 text-4xl leading-[1.02] font-bold text-balance sm:text-6xl">
+        {closing.title[0]} <span class="italic text-cream-200">{closing.title[1]}</span>
+      </h2>
+      <p class="mx-auto mt-6 max-w-xl text-lg leading-relaxed text-cream-100/85">{closing.body}</p>
+
+      <ul class="mx-auto mt-9 flex max-w-2xl flex-wrap justify-center gap-2.5">
+        {
+          closing.chips.map((chip) => (
+            <li class="inline-flex items-center gap-2 rounded-full bg-wine-800/50 px-4 py-2 text-sm">
+              <PiCheckCircleFill className="size-4.5 text-cream-200" aria-hidden="true" />
+              {chip.label}
+            </li>
+          ))
+        }
+      </ul>
+
+      <div class="mt-10 flex flex-wrap justify-center gap-3">
+        <LinkButton href="/calendar" variant="cream" size="lg" arrow>{closing.cta}</LinkButton>
+        <LinkButton href={s.instagramUrl} variant="outline-light" size="lg" external>
+          <PiInstagramLogo className="size-5" aria-hidden="true" /> Follow {s.handle}
+        </LinkButton>
+      </div>
+
+      {fine && <p class="mt-6 text-sm text-cream-200/70">{fine}</p>}
+    </div>
+  </div>
+</section>

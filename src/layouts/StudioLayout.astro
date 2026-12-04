@@ -1,0 +1,233 @@
+---
+/**
+ * The studio console for the team: managers run the workshops day to day,
+ * admins (the owner) also see people, money and the site's settings. The menu
+ * only lists what the role may open (lib/roles.ts).
+ */
+import { Image } from "astro:assets";
+import {
+  PiCaretDoubleLeft,
+  PiBarcode,
+  PiCalendarDots,
+  PiChartBar,
+  PiCirclesThree,
+  PiClipboardText,
+  PiConfetti,
+  PiEnvelopeSimple,
+  PiFlowerTulip,
+  PiGift,
+  PiImages,
+  PiList,
+  PiListChecks,
+  PiMapPin,
+  PiPackage,
+  PiPlus,
+  PiQuestion,
+  PiQuotes,
+  PiSquaresFour,
+  PiStar,
+  PiTextAa,
+  PiUsers,
+  PiX,
+} from "react-icons/pi";
+import logoCream from "../assets/logo-wordmark.png";
+import DashHead from "../components/dashboard/DashHead.astro";
+import SideNav, { type NavGroup } from "../components/dashboard/SideNav.astro";
+import UserMenu from "../components/dashboard/UserMenu.astro";
+import ShellScript from "../components/dashboard/ShellScript.astro";
+import { get } from "../lib/db";
+import { isAdmin, isStaff, ROLE_LABEL, type Role } from "../lib/roles";
+import { requestCounts } from "../lib/requests";
+import { passCounts } from "../lib/passes";
+import { lowStockCount } from "../lib/supplies";
+import { pendingContributions } from "../lib/contributions";
+
+interface Props {
+  title: string;
+  description?: string;
+}
+
+const { title, description = "The Girlies Club studio" } = Astro.props;
+const user = Astro.locals.user;
+if (!user) return Astro.redirect("/login?next=/dashboard");
+if (!isStaff(user)) return Astro.redirect("/dashboard");
+
+const s = Astro.locals.settings;
+const owner = isAdmin(user);
+const role = user.role as Role;
+
+// What's waiting, for the menu badges.
+const [pendingRow, requests, passes, low, contributions] = await Promise.all([
+  get<{ n: number }>("SELECT COUNT(*)::int AS n FROM reservations WHERE status = 'pending'"),
+  requestCounts(),
+  passCounts(),
+  lowStockCount(),
+  pendingContributions(),
+]);
+const pending = pendingRow?.n ?? 0;
+const waiting = pending + requests.new;
+
+const groups: NavGroup[] = [
+  {
+    heading: "Today",
+    links: [
+      { href: "/dashboard", label: "Overview", Icon: PiSquaresFour },
+      { href: "/dashboard/scan", label: "Door scanner", Icon: PiBarcode },
+    ],
+  },
+  {
+    heading: "Workshops",
+    links: [
+      { href: "/dashboard/workshops", label: "Workshops", Icon: PiFlowerTulip },
+      { href: "/dashboard/events", label: "Sessions", Icon: PiCalendarDots },
+      { href: "/dashboard/reservations", label: "Reservations", Icon: PiClipboardText, badge: pending },
+      { href: "/dashboard/requests", label: "Private events", Icon: PiConfetti, badge: requests.new },
+      { href: "/dashboard/locations", label: "Locations", Icon: PiMapPin },
+    ],
+  },
+  {
+    heading: "Studio",
+    links: [
+      { href: "/dashboard/supplies", label: "Supplies", Icon: PiPackage, badge: low },
+      { href: "/dashboard/gift-cards", label: "Gift cards", Icon: PiGift },
+      { href: "/dashboard/passes", label: "Girlies Pass", Icon: PiStar, badge: passes.waitlist },
+    ],
+  },
+  {
+    heading: "People",
+    links: [
+      { href: "/dashboard/members", label: owner ? "Users & roles" : "Members", Icon: PiUsers },
+      { href: "/dashboard/loyalty", label: "Loyalty circles", Icon: PiCirclesThree },
+      { href: "/dashboard/people", label: "Guest list", Icon: PiListChecks },
+    ],
+  },
+  {
+    heading: "Website",
+    links: [
+      { href: "/dashboard/wall", label: "The Wall", Icon: PiImages, badge: contributions.photos },
+      { href: "/dashboard/testimonials", label: "Reviews", Icon: PiQuotes, badge: contributions.reviews },
+      { href: "/dashboard/faq", label: "FAQ", Icon: PiQuestion },
+      { href: "/dashboard/settings", label: "Site text", Icon: PiTextAa },
+      { href: "/dashboard/subscribers", label: "Mailing list", Icon: PiEnvelopeSimple },
+    ],
+  },
+  {
+    heading: "Owner",
+    links: [{ href: "/dashboard/reports", label: "Reports", Icon: PiChartBar }],
+  },
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <DashHead title={title} description={description} area="Studio" themeColor="#2c000e" />
+
+  <body class:list={["dash-shell is-staff", owner ? "is-admin" : "is-manager"]} data-role={role}>
+    <div class="min-h-dvh lg:grid lg:grid-cols-[248px_minmax(0,1fr)]" data-dash-grid>
+      <div
+        class="pointer-events-none fixed inset-0 z-40 bg-wine-950/50 opacity-0 backdrop-blur-sm transition-opacity duration-200 data-[open]:pointer-events-auto data-[open]:opacity-100 lg:hidden"
+        data-dash-backdrop
+        aria-hidden="true"
+      ></div>
+
+      <aside
+        id="dash-sidebar"
+        aria-label="Studio menu"
+        data-dash-sidebar
+        class="grain fixed inset-y-0 left-0 z-50 flex w-[248px] -translate-x-full flex-col overflow-hidden bg-wine-950 text-cream-100 transition-transform duration-300 ease-(--ease-soft) data-[open]:translate-x-0 lg:sticky lg:top-0 lg:h-dvh lg:translate-x-0"
+      >
+        <div class="flex h-16 shrink-0 items-center justify-between gap-2 px-5" data-dash-brand>
+          <a href="/dashboard" aria-label="The Girlies Club, studio" class="shrink-0">
+            <Image src={logoCream} alt="The Girlies Club" width={56} densities={[1, 2]} class="h-auto w-[46px]" />
+          </a>
+          <button
+            type="button"
+            data-dash-collapse
+            aria-controls="dash-sidebar"
+            class="hidden size-8 place-items-center rounded-lg text-cream-200/70 transition-colors hover:bg-cream-200/10 hover:text-cream-100 lg:grid"
+          >
+            <PiCaretDoubleLeft className="size-4" aria-hidden="true" />
+          </button>
+          <button type="button" data-dash-close aria-label="Close the menu" class="grid size-10 place-items-center rounded-full bg-cream-200/10 text-cream-100 lg:hidden">
+            <PiX className="size-5" aria-hidden="true" />
+          </button>
+        </div>
+
+        <SideNav groups={groups} tone="dark" />
+
+        {
+          waiting > 0 && (
+            <a
+              href={requests.new > 0 && pending === 0 ? "/dashboard/requests" : "/dashboard/reservations?status=pending"}
+              class="mx-3 mb-4 flex items-center gap-3 rounded-xl bg-cream-200/8 px-3 py-2.5 ring-1 ring-cream-200/10 transition-colors hover:bg-cream-200/15"
+              data-collapse-hide
+            >
+              <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-honey text-sm font-bold text-wine-950 tabular-nums">{waiting}</span>
+              <span class="min-w-0 text-sm leading-tight text-cream-100">
+                To answer
+                <span class="block truncate text-xs text-cream-200/55">
+                  {pending} booking{pending === 1 ? "" : "s"} · {requests.new} private
+                </span>
+              </span>
+            </a>
+          )
+        }
+      </aside>
+
+      <div class="flex min-h-dvh min-w-0 flex-col">
+        <header class="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 bg-wine-900/95 px-4 text-cream-100 backdrop-blur-lg sm:px-6 lg:px-10">
+          <div class="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              data-dash-burger
+              aria-label="Open the menu"
+              aria-controls="dash-sidebar"
+              class="grid size-10 shrink-0 place-items-center rounded-full bg-cream-200/10 text-cream-100 lg:hidden"
+            >
+              <PiList className="size-5" aria-hidden="true" />
+            </button>
+            <div class="min-w-0">
+              <p class="hidden text-[0.65rem] font-semibold tracking-[0.2em] text-honey uppercase sm:block">
+                {owner ? "Owner mode" : "Studio mode"}
+              </p>
+              <p class="font-display truncate text-lg font-semibold">{title}</p>
+            </div>
+          </div>
+          <div class="flex shrink-0 items-center gap-2">
+            <a
+              href="/dashboard/scan"
+              class="hidden h-10 items-center gap-2 rounded-full border border-cream-200/25 px-4 text-sm font-medium text-cream-100 transition-colors hover:bg-cream-200/10 sm:inline-flex"
+              title="Check guests in at the door"
+            >
+              <PiBarcode className="size-4.5" aria-hidden="true" /> Scan
+            </a>
+            <a
+              href="/dashboard/events/new"
+              class="inline-flex h-10 items-center gap-2 rounded-full bg-cream-200 px-4 text-sm font-medium text-wine-800 transition-[background-color,transform] hover:bg-cream-50 active:scale-[0.97]"
+            >
+              <PiPlus className="size-4" aria-hidden="true" />
+              <span class="hidden sm:inline">New session</span>
+            </a>
+            <UserMenu tone="dark" tag={ROLE_LABEL[role]} />
+          </div>
+        </header>
+
+        <main id="main" class="dash-content flex-1 px-4 py-8 sm:px-6 lg:px-10 lg:py-10">
+          <slot />
+        </main>
+
+        <footer class="border-t border-wine-600/10 px-4 py-6 text-sm text-wine-950/55 sm:px-6 lg:px-10">
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p>The Girlies Club studio · signed in as {ROLE_LABEL[role].toLowerCase()}</p>
+            <p class="flex gap-3">
+              <a href={s.instagramUrl} target="_blank" rel="noopener" class="hover:text-wine-700">Instagram</a>
+              <span aria-hidden="true">·</span>
+              <a href="/" class="hover:text-wine-700">Public site</a>
+            </p>
+          </div>
+        </footer>
+      </div>
+    </div>
+    <ShellScript />
+  </body>
+</html>

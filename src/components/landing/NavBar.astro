@@ -1,0 +1,110 @@
+---
+import { Image } from "astro:assets";
+import { PiSparkleFill, PiArrowRight, PiUserCircle } from "react-icons/pi";
+import logo from "../../assets/logo-wordmark-burgundy.png";
+import { site } from "../../data/site";
+import MobileMenu from "./MobileMenu";
+import { isStaff } from "../../lib/roles";
+
+const s = Astro.locals.settings;
+const user = Astro.locals.user;
+const path = Astro.url.pathname;
+// Page links are "current" on their own page; in-page anchors never are.
+const isCurrent = (href: string) => !href.includes("#") && path.startsWith(href);
+
+const links = [
+  { label: "Workshops", href: "/#workshops" },
+  { label: "Sessions", href: "/#sessions" },
+  { label: "Calendar", href: "/calendar" },
+  { label: "The Wall", href: "/wall" },
+  { label: "Private events", href: "/#private" },
+  { label: "FAQ", href: "/#faq" },
+];
+
+const account = user
+  ? [
+      { label: isStaff(user) ? "Studio dashboard" : `My space (@${user.username})`, href: "/dashboard" },
+      { label: "Log out", href: "/logout" },
+    ]
+  : [
+      { label: "Log in", href: "/login" },
+      { label: "Join the club", href: "/register" },
+    ];
+---
+
+<!-- announcement strip -->
+<div class="bg-wine-700 text-cream-200">
+  <a
+    href="/calendar"
+    class="mx-auto flex max-w-7xl items-center justify-center gap-2 px-5 py-2.5 text-center text-[0.8rem] sm:text-sm"
+  >
+    <PiSparkleFill className="size-4 shrink-0 text-honey" aria-hidden="true" />
+    <span>{s.ticker_text}</span>
+    <span class="hidden font-semibold underline decoration-cream-200/40 underline-offset-4 sm:inline">{s.ticker_cta}</span>
+    <PiArrowRight className="size-3.5 shrink-0 sm:hidden" aria-hidden="true" />
+  </a>
+</div>
+
+<header
+  class="sticky top-0 z-50 border-b border-transparent bg-cream-100/85 backdrop-blur-lg transition-[border-color,box-shadow] duration-300 data-[scrolled]:border-wine-600/10 data-[scrolled]:shadow-[0_8px_30px_-18px] data-[scrolled]:shadow-wine-900/40"
+  data-nav
+>
+  <div class="mx-auto flex h-[4.5rem] max-w-7xl items-center justify-between gap-6 px-5 sm:px-8 lg:h-20">
+    <a href="/" class="shrink-0" aria-label={`${site.name} — home`}>
+      <Image src={logo} alt={site.name} width={96} densities={[1, 2]} loading="eager" class="h-auto w-[78px] lg:w-[92px]" />
+    </a>
+
+    <nav aria-label="Primary" class="hidden lg:block">
+      <ul class="flex items-center gap-1">
+        {
+          links.map((link) => (
+            <li>
+              <a
+                href={link.href}
+                aria-current={isCurrent(link.href) ? "page" : undefined}
+                class="rounded-full px-3.5 py-2 text-[0.92rem] font-medium text-wine-900/80 transition-colors hover:bg-wine-100 hover:text-wine-700 aria-[current=page]:bg-wine-600 aria-[current=page]:text-cream-100"
+              >
+                {link.label}
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </nav>
+
+    <div class="hidden items-center gap-2 lg:flex">
+      {
+        user ? (
+          <a
+            href="/dashboard"
+            class="flex items-center gap-1.5 rounded-full px-3 py-2 text-sm font-medium text-wine-800 hover:bg-wine-100"
+          >
+            <PiUserCircle className="size-5" aria-hidden="true" />@{user.username}
+          </a>
+        ) : (
+          <a href="/login" class="rounded-full px-3 py-2 text-sm font-medium text-wine-800 hover:bg-wine-100">
+            Log in
+          </a>
+        )
+      }
+      <a
+        href="/calendar"
+        class="inline-flex h-11 items-center gap-2 rounded-full bg-wine-600 px-5 text-sm font-medium text-cream-100 shadow-[0_10px_24px_-12px] shadow-wine-700 transition-[background-color,transform] hover:bg-wine-700 active:scale-[0.97]"
+      >
+        Book a seat
+        <PiArrowRight aria-hidden="true" />
+      </a>
+    </div>
+
+    <div class="lg:hidden">
+      <MobileMenu client:media="(max-width: 1023px)" links={links} account={account} instagramUrl={s.instagramUrl} handle={s.handle} />
+    </div>
+  </div>
+</header>
+
+<script>
+  const nav = document.querySelector<HTMLElement>("[data-nav]");
+  const onScroll = () => nav?.toggleAttribute("data-scrolled", window.scrollY > 8);
+  onScroll();
+  window.addEventListener("scroll", onScroll, { passive: true });
+</script>

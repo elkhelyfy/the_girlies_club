@@ -3,7 +3,7 @@
  *
  * Anything the team edits day to day (events, the wall, testimonials, FAQ,
  * Instagram handle, follower count, prices, announcement bar…) lives in the
- * SQLite database and is managed from /admin. See src/lib/content.ts.
+ * SQLite database and is managed from /dashboard. See src/lib/content.ts.
  */
 import meshBag from "../assets/crochet.jpeg";
 import glassParty from "../assets/kissan.jpeg";
@@ -51,7 +51,7 @@ export const pillars = [
     note: "2 hours · glass and paints included",
     image: paintedGlass,
     alt: "Hand holding a wine glass hand-painted with pink and white daisies and a gold bee",
-    surface: "linear-gradient(150deg, #ffe8f5 0%, #ffa7a7 100%)",
+    surface: "linear-gradient(150deg, var(--pink-soft) 0%, var(--coral) 100%)",
   },
   {
     title: ["Mirror", "painting"],
@@ -75,7 +75,7 @@ export const pillars = [
     note: "2 hours · yarn and hooks included",
     image: meshBag,
     alt: "Lime open-mesh crocheted market bag laid out on a grey knit jumper",
-    surface: "linear-gradient(150deg, #dcfce7 0%, #a4f4cf 100%)",
+    surface: "linear-gradient(150deg, var(--ok-soft) 0%, #a4f4cf 100%)",
   },
 ];
 
@@ -84,7 +84,7 @@ export const steps = [
     title: "Pick a date",
     body: "Choose the session that suits your mood and reserve online. We confirm by WhatsApp or Instagram and send the address.",
     icon: "box",
-    surface: "linear-gradient(150deg, #dcfce7 0%, #d0fae5 100%)",
+    surface: "linear-gradient(150deg, var(--ok-soft) 0%, #d0fae5 100%)",
   },
   {
     title: "Just turn up",
@@ -96,11 +96,11 @@ export const steps = [
     title: "Take it home",
     body: "Two hours later you're holding a finished thing — and you've got new people to make things with.",
     icon: "heart",
-    surface: "linear-gradient(150deg, #fce7f3 0%, #ffe4e6 100%)",
+    surface: "linear-gradient(150deg, var(--burgundy-tint) 0%, var(--pink-soft) 100%)",
   },
 ];
 
-/** Price and status line come from the database (Site text in /admin). */
+/** Price and status line come from the database (Site text in /dashboard). */
 export const membership = {
   eyebrow: "Season pass",
   name: "The Girlies Pass",
@@ -110,11 +110,11 @@ export const membership = {
   quote: "Every stitch feels good, every project feels like a win.",
   quoteBy: "Imane, a regular since March",
   benefits: [
-    { icon: "box", text: "Two full workshops every month", tone: "#dcfce7" },
-    { icon: "trend", text: "Crochet, peinture, broderie — switch crafts whenever", tone: "#fce7f3" },
+    { icon: "box", text: "Two full workshops every month", tone: "var(--ok-soft)" },
+    { icon: "trend", text: "Crochet, peinture, broderie — switch crafts whenever", tone: "var(--burgundy-tint)" },
     { icon: "spark", text: "First pick of seats before public booking", tone: "#dbeafe" },
-    { icon: "bolt", text: "Members-only evenings and studio open hours", tone: "#dcfce7" },
-    { icon: "heart", text: "Bring a friend once a month, on us", tone: "#fce7f3" },
+    { icon: "bolt", text: "Members-only evenings and studio open hours", tone: "var(--ok-soft)" },
+    { icon: "heart", text: "Bring a friend once a month, on us", tone: "var(--burgundy-tint)" },
   ],
 };
 

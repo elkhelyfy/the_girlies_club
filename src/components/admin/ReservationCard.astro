@@ -1,8 +1,20 @@
 ---
 /**
- * One guest's reservation, with everything the team does to it: confirm,
- * message on WhatsApp, mark paid, check in, edit, move or delete.
+ * One guest's reservation as a compact, scannable row: who and what, the
+ * total, status and payment as one-tap pills, the obvious next step as the
+ * only big button, contact as icons, and the full edit form tucked away.
  */
+import {
+  PiCaretDown,
+  PiChatCircleText,
+  PiEnvelopeSimple,
+  PiGift,
+  PiInstagramLogo,
+  PiNotePencil,
+  PiPhone,
+  PiWarningCircle,
+  PiWhatsappLogo,
+} from "react-icons/pi";
 import { instagramUrl, todayISO } from "../../lib/content";
 import {
   PAYMENT,
@@ -11,14 +23,16 @@ import {
   RESERVATION_STATUS_KEYS,
   SOURCES,
   SOURCE_KEYS,
+  amountDue,
   guestMessage,
   whatsappLink,
+  type BookingGuest,
   type EventRow,
   type Reservation,
   type ReservationStatus,
 } from "../../lib/bookings";
 import { formatDay } from "../../lib/dates";
-import Badge from "./Badge.astro";
+import { price } from "../../data/site";
 
 interface Props {
   r: Reservation;
@@ -29,12 +43,16 @@ interface Props {
   showEvent?: boolean;
   /** Events she can be moved to. */
   moveTargets?: { id: number; name: string; date: string }[];
+  /** Who is on the booking and which types each picked (sessions with types). */
+  guests?: BookingGuest[];
 }
 
-const { r, event, back, showEvent = false, moveTargets = [] } = Astro.props;
+const { r, event, back, showEvent = false, moveTargets = [], guests = [] } = Astro.props;
 const settings = Astro.locals.settings;
 
 const status = RESERVATION_STATUS[r.status];
+const pay = PAYMENT[r.payment];
+const due = amountDue(r, event.price);
 const message = guestMessage(r, event, settings);
 const wa = r.phone ? whatsappLink(r.phone, message) : null;
 const today = todayISO();
@@ -44,119 +62,204 @@ const next: { to: ReservationStatus; label: string } | null =
   event.phase === "cancelled"
     ? null
     : r.status === "pending"
-      ? { to: "confirmed", label: "✓ Confirm" }
+      ? { to: "confirmed", label: "Confirm" }
       : r.status === "waitlist"
-        ? { to: "confirmed", label: "Give her a seat" }
+        ? { to: "confirmed", label: "Give a seat" }
         : r.status === "confirmed" && event.date <= today
-          ? { to: "attended", label: "She came 🌸" }
+          ? { to: "attended", label: "She came" }
           : null;
 
-// Taking her off the wait list (or confirming) when the seats aren't there:
-// allowed — the team may squeeze someone in — but never by accident.
+// Taking her off the wait list when the seats aren't there: allowed, never by accident.
 const overbook =
   next?.to === "confirmed" && r.status === "waitlist" && r.seats > event.seats_left
     ? `Only ${event.seats_left} seat${event.seats_left === 1 ? " is" : "s are"} free but ${r.name} asked for ${r.seats}. Confirm anyway? The event will be over capacity.`
     : undefined;
 
-const created = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Africa/Casablanca",
-  day: "numeric",
-  month: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-}).format(new Date(`${r.created_at.replace(" ", "T")}Z`));
+// "2 h ago", "3 days ago": how long the request has been waiting matters more than the clock time.
+const ageMin = Math.max(0, Math.round((Date.now() - Date.parse(`${r.created_at.replace(" ", "T")}Z`)) / 60_000));
+const age =
+  ageMin < 60 ? `${ageMin || 1} min ago` : ageMin < 60 * 24 ? `${Math.round(ageMin / 60)} h ago` : `${Math.round(ageMin / 1440)} day${Math.round(ageMin / 1440) === 1 ? "" : "s"} ago`;
+const initials =
+  r.name
+    .trim()
+    .split(/\s+/)
+    .map((p) => p[0])
+    .slice(0, 2)
+    .join("")
+    .toUpperCase() || "?";
+
+const pill =
+  "h-8 w-auto cursor-pointer appearance-none rounded-full border-0 py-0 pr-7 pl-3 text-xs font-semibold bg-no-repeat bg-[length:12px] bg-[position:right_0.6rem_center]";
+const caret = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256' fill='%232c000e' opacity='0.6'%3E%3Cpath d='M213.66 101.66l-80 80a8 8 0 0 1-11.32 0l-80-80a8 8 0 0 1 11.32-11.32L128 164.69l74.34-74.35a8 8 0 0 1 11.32 11.32Z'/%3E%3C/svg%3E")`;
+const icon = "grid size-9 shrink-0 place-items-center rounded-full text-wine-800 transition-colors hover:bg-wine-100";
 ---
 
-<li class="res" id={`res-${r.id}`} style={`--status:${status.color}`}>
-  <div class="res__main">
-    <div class="res__who">
-      <p class="res__name">
-        <b>{r.name}</b>
-        <span class="res__seats">{r.seats} {r.seats === 1 ? "seat" : "seats"}</span>
-        <Badge label={status.label} color={status.color} soft={status.soft} />
-        {r.payment !== "unpaid" && <Badge label={PAYMENT[r.payment].label} color={PAYMENT[r.payment].color} soft={PAYMENT[r.payment].soft} />}
-      </p>
-      <p class="res__meta">
-        <code>{r.code}</code> · {SOURCES[r.source]} · {created}
+<li
+  class="res group/res relative overflow-hidden rounded-2xl bg-cream-50 ring-1 ring-wine-600/10 transition-shadow hover:ring-wine-600/25"
+  id={`res-${r.id}`}
+  style={`--status:${status.color}`}
+>
+  <span class="absolute inset-y-0 left-0 w-1" style={`background:${status.color}`} aria-hidden="true"></span>
+
+  <div class="flex flex-col gap-3 p-4 pl-5 lg:flex-row lg:items-center lg:gap-5">
+    <!-- who -->
+    <div class="flex min-w-0 flex-1 items-start gap-3">
+      <span class="grid size-10 shrink-0 place-items-center rounded-full bg-wine-100 text-sm font-bold text-wine-800" aria-hidden="true">{initials}</span>
+      <div class="min-w-0">
+        <p class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <b class="truncate text-[1.02rem] font-semibold text-wine-950">{r.name}</b>
+          <code class="rounded-md bg-wine-50 px-1.5 py-0.5 font-mono text-[0.7rem] text-wine-700">{r.code}</code>
+        </p>
+        <p class="mt-0.5 text-xs text-wine-950/55">
+          {
+            showEvent && (
+              <>
+                <a href={`/dashboard/events/${event.id}#res-${r.id}`} class="font-medium text-wine-700 hover:underline">
+                  {event.name} · {formatDay(event.date)}
+                </a>
+                {" · "}
+              </>
+            )
+          }
+          {SOURCES[r.source]} · <span title={r.created_at}>{age}</span>
+        </p>
+
         {
-          showEvent && (
-            <>
-              {" · "}
-              <a href={`/admin/events/${event.id}#res-${r.id}`}>
-                {event.name}, {formatDay(event.date)}
-              </a>
-            </>
+          guests.length > 0 ? (
+            <ul class="mt-2 flex flex-wrap gap-1.5" aria-label="Guests and types">
+              {guests.map((g) => (
+                <li class="rounded-full bg-wine-50 px-2.5 py-1 text-xs text-wine-900">
+                  <b class="font-semibold">{g.name.split(/\s+/)[0]}</b> · {g.options.map((o) => o.name).join(" + ")}
+                </li>
+              ))}
+            </ul>
+          ) : null
+        }
+        {
+          r.message && (
+            <p class="mt-2 flex items-start gap-1.5 text-xs text-wine-950/70">
+              <PiChatCircleText className="mt-0.5 size-3.5 shrink-0 text-wine-500" aria-hidden="true" />
+              <span class="line-clamp-2">“{r.message}”</span>
+            </p>
           )
         }
+        {
+          r.admin_notes && (
+            <p class="mt-1 flex items-start gap-1.5 text-xs text-wine-950/55">
+              <PiNotePencil className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+              <span class="line-clamp-2">{r.admin_notes}</span>
+            </p>
+          )
+        }
+      </div>
+    </div>
+
+    <!-- what it's worth -->
+    <div class="flex shrink-0 items-center gap-4 pl-13 lg:w-36 lg:flex-col lg:items-end lg:gap-0 lg:pl-0">
+      <p class="font-display text-xl font-bold text-wine-800 tabular-nums">{price(due)}</p>
+      <p class="text-xs text-wine-950/55">
+        {r.seats} {r.seats === 1 ? "seat" : "seats"}
+        {r.discount ? (
+          <span class="ml-1 inline-flex items-center gap-0.5 text-wine-600" title={`${r.discount} DH free-seat reward`}>
+            <PiGift className="size-3.5" aria-hidden="true" /> reward
+          </span>
+        ) : null}
       </p>
     </div>
 
-    <div class="res__contact">
-      {
-        wa && (
-          <a class="chip chip--wa" href={wa} target="_blank" rel="noopener" title="Opens WhatsApp with a ready message">
-            WhatsApp
-          </a>
-        )
-      }
-      {r.phone && <a class="chip" href={`tel:${r.phone.replace(/[^\d+]/g, "")}`}>{r.phone}</a>}
-      {
-        r.instagram && (
-          <a class="chip" href={instagramUrl(r.instagram)} target="_blank" rel="noopener">
-            @{r.instagram}
-          </a>
-        )
-      }
-      {r.email && <a class="chip" href={`mailto:${r.email}`}>{r.email}</a>}
+    <!-- status and payment: one tap each -->
+    <div class="flex shrink-0 flex-wrap items-center gap-2 pl-13 lg:w-[16rem] lg:flex-nowrap lg:pl-0">
+      <form method="post">
+        <input type="hidden" name="intent" value="res-status" />
+        <input type="hidden" name="id" value={r.id} />
+        <input type="hidden" name="back" value={back} />
+        <label class="sr-only" for={`status-${r.id}`}>Status</label>
+        <select id={`status-${r.id}`} name="status" data-autosubmit class={pill} style={`background-color:${status.soft};color:${status.color};background-image:${caret}`}>
+          {RESERVATION_STATUS_KEYS.map((k) => (
+            <option value={k} selected={k === r.status}>
+              {RESERVATION_STATUS[k].label}
+            </option>
+          ))}
+        </select>
+        <noscript><button class="abtn abtn--ghost abtn--sm">Save</button></noscript>
+      </form>
+      <form method="post">
+        <input type="hidden" name="intent" value="res-payment" />
+        <input type="hidden" name="id" value={r.id} />
+        <input type="hidden" name="back" value={back} />
+        <label class="sr-only" for={`pay-${r.id}`}>Payment</label>
+        <select id={`pay-${r.id}`} name="payment" data-autosubmit class={pill} style={`background-color:${pay.soft};color:${pay.color};background-image:${caret}`}>
+          {PAYMENT_KEYS.map((k) => (
+            <option value={k} selected={k === r.payment}>
+              {PAYMENT[k].label}
+            </option>
+          ))}
+        </select>
+        <noscript><button class="abtn abtn--ghost abtn--sm">Save</button></noscript>
+      </form>
     </div>
 
-    {r.message && <p class="res__msg">“{r.message}”</p>}
-    {r.admin_notes && <p class="res__notes">📝 {r.admin_notes}</p>}
+    <!-- act -->
+    <div class="flex shrink-0 items-center gap-1 pl-13 lg:w-[17rem] lg:justify-end lg:pl-0">
+      {
+        next ? (
+          <form method="post" class="mr-1">
+            <input type="hidden" name="intent" value="res-status" />
+            <input type="hidden" name="id" value={r.id} />
+            <input type="hidden" name="status" value={next.to} />
+            <input type="hidden" name="back" value={back} />
+            <button
+              class="inline-flex h-9 items-center gap-1.5 rounded-full bg-wine-600 px-4 text-sm font-medium text-cream-100 transition-[background-color,transform] hover:bg-wine-700 active:scale-[0.97]"
+              data-confirm={overbook}
+              title={overbook ? `Only ${event.seats_left} free` : undefined}
+            >
+              {overbook && <PiWarningCircle className="size-4" aria-hidden="true" />}
+              {next.label}
+            </button>
+          </form>
+        ) : null
+      }
+      {
+        wa && (
+          <a href={wa} target="_blank" rel="noopener" class={`${icon} text-[#128c4a] hover:bg-[#128c4a]/10`} title="WhatsApp with a ready message">
+            <PiWhatsappLogo className="size-5" aria-hidden="true" />
+            <span class="sr-only">WhatsApp {r.name}</span>
+          </a>
+        )
+      }
+      {
+        r.phone && (
+          <a href={`tel:${r.phone.replace(/[^\d+]/g, "")}`} class={icon} title={`Call ${r.phone}`}>
+            <PiPhone className="size-5" aria-hidden="true" />
+            <span class="sr-only">Call {r.phone}</span>
+          </a>
+        )
+      }
+      {
+        r.instagram && (
+          <a href={instagramUrl(r.instagram)} target="_blank" rel="noopener" class={icon} title={`@${r.instagram}`}>
+            <PiInstagramLogo className="size-5" aria-hidden="true" />
+            <span class="sr-only">Instagram @{r.instagram}</span>
+          </a>
+        )
+      }
+      {
+        r.email && (
+          <a href={`mailto:${r.email}`} class={icon} title={r.email}>
+            <PiEnvelopeSimple className="size-5" aria-hidden="true" />
+            <span class="sr-only">Email {r.email}</span>
+          </a>
+        )
+      }
+    </div>
   </div>
 
-  <div class="res__controls">
-    {
-      next && (
-        <form method="post">
-          <input type="hidden" name="intent" value="res-status" />
-          <input type="hidden" name="id" value={r.id} />
-          <input type="hidden" name="status" value={next.to} />
-          <input type="hidden" name="back" value={back} />
-          <button class="abtn abtn--sm" data-confirm={overbook}>
-            {next.label}
-            {overbook && <small class="res__warn"> · only {event.seats_left} free</small>}
-          </button>
-        </form>
-      )
-    }
-
-    <form method="post" class="res__select">
-      <input type="hidden" name="intent" value="res-status" />
-      <input type="hidden" name="id" value={r.id} />
-      <input type="hidden" name="back" value={back} />
-      <label class="sr-only" for={`status-${r.id}`}>Status</label>
-      <select id={`status-${r.id}`} name="status" data-autosubmit>
-        {RESERVATION_STATUS_KEYS.map((k) => <option value={k} selected={k === r.status}>{RESERVATION_STATUS[k].label}</option>)}
-      </select>
-      <button class="abtn abtn--ghost abtn--sm nojs-only">Save</button>
-    </form>
-
-    <form method="post" class="res__select">
-      <input type="hidden" name="intent" value="res-payment" />
-      <input type="hidden" name="id" value={r.id} />
-      <input type="hidden" name="back" value={back} />
-      <label class="sr-only" for={`pay-${r.id}`}>Payment</label>
-      <select id={`pay-${r.id}`} name="payment" data-autosubmit>
-        {PAYMENT_KEYS.map((k) => <option value={k} selected={k === r.payment}>{PAYMENT[k].label}</option>)}
-      </select>
-      <button class="abtn abtn--ghost abtn--sm nojs-only">Save</button>
-    </form>
-  </div>
-
-  <details class="res__edit">
-    <summary>Edit, move or delete</summary>
+  <details class="res__edit border-t border-wine-600/10">
+    <summary class="flex cursor-pointer list-none items-center gap-1.5 px-5 py-2 text-xs font-medium text-wine-700 hover:bg-wine-50/60">
+      <PiCaretDown className="size-3.5 transition-transform" aria-hidden="true" /> Edit, move or delete
+    </summary>
     <!-- Intent rides on the buttons: Enter submits the first one (Save). -->
-    <form method="post" class="form">
+    <form method="post" class="form px-5 pt-2 pb-5">
       <input type="hidden" name="id" value={r.id} />
       <input type="hidden" name="back" value={back} />
       <div class="form__grid">
@@ -224,149 +327,20 @@ const created = new Intl.DateTimeFormat("en-GB", {
 </li>
 
 <style>
-  .res {
-    display: grid;
-    gap: 0.75rem 1.25rem;
-    padding: 1rem 1rem 1rem 1.15rem;
-    border: 1px solid rgba(10, 10, 10, 0.1);
-    border-left: 4px solid var(--status);
-    border-radius: var(--r-md);
-    background: var(--paper);
-  }
-
   .res:target {
-    box-shadow: 0 0 0 3px rgba(177, 2, 61, 0.25);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--burgundy) 25%, transparent);
   }
 
-  .res__main {
-    display: grid;
-    gap: 0.55rem;
-    min-width: 0;
+  .res__edit summary::-webkit-details-marker {
+    display: none;
   }
 
-  .res__name {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.4rem 0.6rem;
+  .res__edit[open] summary :global(svg) {
+    transform: rotate(180deg);
   }
 
-  .res__name b {
-    font-size: 1.02rem;
-  }
-
-  .res__seats {
-    font-size: 0.82rem;
-    color: var(--ink-60);
-  }
-
-  .res__meta {
-    font-size: 0.78rem;
-    color: var(--ink-60);
-  }
-
-  .res__meta code {
-    font-family: ui-monospace, monospace;
-    font-size: 0.95em;
-    color: var(--burgundy);
-  }
-
-  .res__meta a {
-    color: var(--burgundy);
-    font-weight: 500;
-  }
-
-  .res__contact {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-  }
-
-  .chip {
-    padding: 0.25rem 0.65rem;
-    border-radius: var(--r-pill);
-    background: var(--rose-mist);
-    font-size: 0.8rem;
-    overflow-wrap: anywhere;
-    transition: transform var(--press) var(--ease-out);
-  }
-
-  .chip:active {
-    transform: scale(0.96);
-  }
-
-  .chip--wa {
-    background: #25d366;
-    color: #fff;
-    font-weight: 600;
-  }
-
-  .res__msg {
-    padding: 0.5rem 0.75rem;
-    border-radius: var(--r-sm);
-    background: #fffbeb;
-    font-size: 0.86rem;
-    font-style: italic;
-  }
-
-  .res__notes {
-    font-size: 0.84rem;
-    color: var(--ink-70);
-  }
-
-  .res__controls {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
-  .res__controls form {
-    display: flex;
-    gap: 0.35rem;
-  }
-
-  .res__select select {
-    width: auto;
-    padding: 0.4rem 0.6rem;
-    font-size: 0.85rem;
-  }
-
-  .res__edit {
-    grid-column: 1 / -1;
-  }
-
-  .res__edit summary {
-    width: fit-content;
-    font-size: 0.82rem;
-    font-weight: 500;
-    color: var(--burgundy);
-    cursor: pointer;
-  }
-
-  .res__edit[open] summary {
-    margin-bottom: 0.75rem;
-  }
-
-  @media (min-width: 900px) {
-    .res {
-      grid-template-columns: 1fr auto;
-      align-items: start;
-    }
-
-    .res__controls {
-      flex-direction: column;
-      align-items: stretch;
-      min-width: 11rem;
-    }
-
-    .res__controls form,
-    .res__controls .abtn {
-      width: 100%;
-    }
-
-    .res__select select {
-      width: 100%;
-    }
+  .res select:focus-visible {
+    outline: 2px solid var(--burgundy);
+    outline-offset: 2px;
   }
 </style>

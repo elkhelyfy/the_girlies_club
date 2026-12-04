@@ -1,0 +1,65 @@
+---
+import { PiChatCircleDots, PiInstagramLogo } from "react-icons/pi";
+import type { Faq } from "../../lib/content";
+import FaqAccordion from "./FaqAccordion";
+import SectionHead from "./SectionHead.astro";
+
+interface Props {
+  items: Faq[];
+}
+
+const { items } = Astro.props;
+const s = Astro.locals.settings;
+const list = items.map(({ id, question, answer }) => ({ id, question, answer }));
+---
+
+{
+  list.length > 0 && (
+    <section id="faq" class="relative bg-wine-50 py-24 sm:py-28 lg:py-32">
+      <div class="mx-auto grid max-w-6xl gap-12 px-5 sm:px-8 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">
+        <div class="lg:sticky lg:top-28 lg:self-start">
+          <SectionHead script="good to know" align="left" lede="Everything girlies usually ask before their first table.">
+            Questions, <span class="italic text-wine-500">answered</span>
+          </SectionHead>
+
+          <div class="mt-10 rounded-[2rem] bg-wine-700 p-7 text-cream-100" data-reveal>
+            <PiChatCircleDots className="size-8 text-cream-200" aria-hidden="true" />
+            <p class="font-display mt-4 text-2xl font-semibold">Still wondering?</p>
+            <p class="mt-1 text-sm text-cream-200/80">Send us a DM on Instagram, we are always happy to help.</p>
+            <a
+              href={s.dmUrl}
+              target="_blank"
+              rel="noopener"
+              class="mt-6 inline-flex h-11 items-center gap-2 rounded-full bg-cream-200 px-5 text-sm font-medium text-wine-800 transition-[background-color,transform] hover:bg-cream-50 active:scale-[0.97]"
+            >
+              <PiInstagramLogo className="size-5" aria-hidden="true" />
+              Message {s.handle}
+            </a>
+          </div>
+        </div>
+
+        <div data-reveal>
+          <FaqAccordion client:visible items={list} />
+        </div>
+      </div>
+    </section>
+  )
+}
+
+<style is:global>
+  /* Height animation for Radix Accordion — uses the variable Radix measures. */
+  .faq-content[data-state="open"] {
+    animation: faq-open 300ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  .faq-content[data-state="closed"] {
+    animation: faq-close 220ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  @keyframes faq-open {
+    from { height: 0; opacity: 0; }
+    to { height: var(--radix-accordion-content-height); opacity: 1; }
+  }
+  @keyframes faq-close {
+    from { height: var(--radix-accordion-content-height); opacity: 1; }
+    to { height: 0; opacity: 0; }
+  }
+</style>

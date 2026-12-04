@@ -1,0 +1,237 @@
+---
+import { Image } from "astro:assets";
+import {
+  PiArrowUpRight,
+  PiCoffee,
+  PiHeartFill,
+  PiInstagramLogo,
+  PiNeedle,
+  PiPaintBrush,
+  PiCalendarHeart,
+  PiSparkleFill,
+  PiYarn,
+} from "react-icons/pi";
+import party from "../../assets/kissan.jpeg";
+import mirror from "../../assets/mirror_flower.jpeg";
+import maya from "../../assets/people/maya.png";
+import lisa from "../../assets/people/lisa.png";
+import monica from "../../assets/people/monica.png";
+import samantha from "../../assets/people/samantha.png";
+import type { EventRow } from "../../lib/bookings";
+import { dayMonth, weekday } from "../../lib/dates";
+import LinkButton from "./LinkButton.astro";
+
+interface Props {
+  next?: EventRow;
+}
+
+const { next } = Astro.props;
+const s = Astro.locals.settings;
+
+const crafts = [
+  { label: "Crochet", Icon: PiYarn },
+  { label: "Peinture", Icon: PiPaintBrush },
+  { label: "Broderie", Icon: PiNeedle },
+];
+const faces = [maya, lisa, monica, samantha];
+---
+
+<section id="top" class="relative overflow-hidden bg-cream-100">
+  <!-- soft colour washes -->
+  <div aria-hidden="true" class="pointer-events-none absolute inset-0">
+    <div class="absolute -top-40 -right-32 size-[36rem] rounded-full bg-wine-200/60 blur-3xl"></div>
+    <div class="absolute top-1/2 -left-40 size-[28rem] rounded-full bg-cream-300/50 blur-3xl"></div>
+  </div>
+
+  <div
+    class="relative mx-auto grid max-w-7xl items-center gap-14 px-5 pt-10 pb-20 sm:px-8 lg:grid-cols-[1.05fr_0.95fr] lg:gap-10 lg:pt-14 lg:pb-28"
+  >
+    <!-- copy -->
+    <div class="max-w-xl">
+      <a
+        href={s.instagramUrl}
+        target="_blank"
+        rel="noopener"
+        data-reveal
+        class="group inline-flex items-center gap-2.5 rounded-full border border-wine-600/15 bg-cream-50/80 py-1.5 pr-4 pl-1.5 text-sm text-wine-900/80 shadow-sm transition-colors hover:border-wine-600/40"
+      >
+        <span class="grid size-7 place-items-center rounded-full bg-wine-600 text-cream-100">
+          <PiInstagramLogo className="size-4" aria-hidden="true" />
+        </span>
+        <span><b class="font-semibold text-wine-700">{s.followers}</b> girlies follow the club</span>
+        <PiArrowUpRight className="size-4 text-wine-600 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" aria-hidden="true" />
+      </a>
+
+      <p class="font-script mt-7 text-3xl text-wine-500 sm:text-4xl" data-reveal style="--delay:60ms">
+        welcome to the girlies life
+      </p>
+
+      <h1
+        class="font-display mt-2 text-[2.9rem] leading-[0.98] font-bold tracking-tight text-wine-700 sm:text-6xl lg:text-[4.6rem]"
+        data-reveal
+        style="--delay:120ms"
+      >
+        Create, sip &amp; slow down
+        <span class="relative inline-block italic text-wine-500">
+          with your girls
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 300 18"
+            preserveAspectRatio="none"
+            class="absolute -bottom-2 left-0 h-3 w-full text-wine-300"
+          >
+            <path d="M2 13 C 60 3, 140 3, 298 10" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"></path>
+          </svg>
+        </span>
+      </h1>
+
+      <p class="mt-7 text-lg leading-relaxed text-wine-950/70 text-pretty" data-reveal style="--delay:180ms">
+        {s.hero_lede}
+      </p>
+
+      <ul class="mt-6 flex flex-wrap gap-2.5" aria-label="Crafts we teach" data-reveal style="--delay:220ms">
+        {
+          crafts.map(({ label, Icon }) => (
+            <li
+              lang="fr"
+              class="inline-flex items-center gap-2 rounded-full bg-wine-100 px-4 py-2 text-sm font-medium text-wine-800"
+            >
+              <Icon className="size-4.5 text-wine-600" aria-hidden="true" />
+              {label}
+            </li>
+          ))
+        }
+      </ul>
+
+      <div class="mt-9 flex flex-wrap gap-3" data-reveal style="--delay:260ms">
+        <LinkButton href="/calendar" size="lg" arrow>Book your seat</LinkButton>
+        <LinkButton href="#private" variant="outline" size="lg">Host a private party</LinkButton>
+      </div>
+
+      <div class="mt-10 flex items-center gap-4" data-reveal style="--delay:300ms">
+        <div class="flex shrink-0 -space-x-3">
+          {
+            faces.map((face) => (
+              <Image
+                src={face}
+                alt=""
+                width={48}
+                height={48}
+                densities={[1, 2]}
+                class="size-11 shrink-0 rounded-full border-[3px] border-cream-100 object-cover"
+              />
+            ))
+          }
+        </div>
+        <p class="text-sm leading-snug text-wine-950/70">
+          <span class="font-semibold text-wine-800">Small tables, big laughs.</span><br />
+          <span lang="fr">{s.motto}</span> · 100% femmes
+        </p>
+      </div>
+    </div>
+
+    <!-- collage -->
+    <div class="relative mx-auto w-full max-w-[34rem] lg:mr-0" data-reveal style="--delay:150ms">
+      <!-- poster-style decorations: dot grids, outline ring, sparkles, squiggle -->
+      <div aria-hidden="true" class="pointer-events-none">
+        <div class="dots absolute -top-6 left-[12%] size-28 text-wine-300/70"></div>
+        <div class="dots absolute right-[-6%] bottom-[18%] h-32 w-20 text-wine-400/50"></div>
+        <div class="absolute -bottom-8 left-[30%] size-24 rounded-full border-2 border-wine-300/70"></div>
+        <PiSparkleFill className="absolute top-[38%] -left-3 size-7 text-wine-500 sm:-left-6" />
+        <PiSparkleFill className="absolute top-[30%] left-[6%] size-4 text-honey" />
+        <PiSparkleFill className="absolute -right-3 top-[44%] size-5 text-wine-400" />
+        <svg viewBox="0 0 120 30" class="absolute -bottom-3 left-[54%] w-28 text-wine-500">
+          <path d="M2 15 Q 12 2, 22 15 T 42 15 T 62 15 T 82 15 T 102 15 T 118 15" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"></path>
+        </svg>
+      </div>
+
+      <div class="relative ml-auto w-[82%]">
+        <div class="absolute -inset-3 rounded-(--radius-arch) border-2 border-dashed border-wine-300/70" aria-hidden="true"></div>
+        <Image
+          src={party}
+          alt="Friends clinking wine glasses they hand-painted with daisies and hearts at a girlies club table"
+          widths={[420, 640, 860]}
+          sizes="(min-width: 1024px) 440px, 80vw"
+          loading="eager"
+          fetchpriority="high"
+          class="relative aspect-[4/5] w-full rounded-(--radius-arch) object-cover shadow-[0_40px_80px_-30px] shadow-wine-900/60"
+        />
+      </div>
+
+      <!-- circle photo -->
+      <Image
+        src={mirror}
+        alt="Round mirror hand-painted with a border of pink tulips"
+        width={220}
+        densities={[1, 2]}
+        class="absolute bottom-6 -left-2 aspect-square w-[38%] rounded-full border-[6px] border-cream-100 object-cover shadow-xl sm:left-0"
+      />
+
+      <!-- pause café card -->
+      <div
+        class="animate-float absolute top-8 -left-1 flex items-center gap-3 rounded-2xl bg-cream-50 px-4 py-3 shadow-[0_20px_40px_-20px] shadow-wine-900/50 sm:left-2"
+        style="--tilt:-3deg"
+      >
+        <span class="grid size-10 place-items-center rounded-xl bg-wine-100 text-wine-600">
+          <PiCoffee className="size-5" aria-hidden="true" />
+        </span>
+        <span class="text-sm leading-tight">
+          <b class="block font-semibold text-wine-800">Pause café</b>
+          <span class="text-wine-950/60">always on the table</span>
+        </span>
+      </div>
+
+      <!-- next workshop card -->
+      {
+        next && (
+          <a
+            href={`/reserve/${next.id}`}
+            class="animate-float absolute -right-1 bottom-0 flex items-center gap-3 rounded-2xl bg-wine-600 px-4 py-3 text-cream-100 shadow-[0_20px_40px_-18px] shadow-wine-900 [animation-delay:-3s] sm:-right-4"
+            style="--tilt:2deg"
+          >
+            <span class="grid size-10 place-items-center rounded-xl bg-cream-200 text-wine-700">
+              <PiCalendarHeart className="size-5" aria-hidden="true" />
+            </span>
+            <span class="text-sm leading-tight">
+              <span class="block text-cream-200/75">Next workshop</span>
+              <b class="font-semibold">
+                {weekday(next.date)} {dayMonth(next.date)} · {next.craft}
+              </b>
+            </span>
+          </a>
+        )
+      }
+
+      <!-- starburst sticker -->
+      <div class="absolute top-[46%] -right-6 hidden size-28 rotate-12 sm:block" aria-hidden="true">
+        <svg viewBox="0 0 100 100" class="size-full text-wine-600 drop-shadow-lg">
+          <polygon
+            fill="currentColor"
+            points="50,2 58,16 73,8 74,25 91,22 85,38 99,46 86,57 95,72 78,73 79,90 63,84 55,98 46,86 32,96 28,80 11,82 16,66 2,58 14,47 4,33 21,30 18,14 35,18 41,3"
+          ></polygon>
+        </svg>
+        <span class="font-display absolute inset-0 grid place-items-center text-center text-[0.8rem] leading-none font-bold text-cream-200 italic sm:text-sm">
+          100%<br />femmes
+        </span>
+      </div>
+
+      <!-- rotating seal -->
+      <div class="absolute -top-4 right-0 size-28 sm:size-32" aria-hidden="true">
+        <svg viewBox="0 0 120 120" class="animate-spin-slow size-full text-wine-700">
+          <defs>
+            <path id="seal-path" d="M60,60 m-45,0 a45,45 0 1,1 90,0 a45,45 0 1,1 -90,0"></path>
+          </defs>
+          <circle cx="60" cy="60" r="58" fill="#f8eacd"></circle>
+          <text font-size="10.5" font-weight="600" letter-spacing="2" fill="currentColor" font-family="Poppins, sans-serif">
+            <textPath href="#seal-path" textLength="280">ATELIER CRÉATIF · CASABLANCA ·</textPath>
+          </text>
+        </svg>
+        <span class="absolute inset-0 grid place-items-center">
+          <span class="grid size-11 place-items-center rounded-full bg-wine-600 text-cream-100">
+            <PiHeartFill className="size-5" />
+          </span>
+        </span>
+      </div>
+    </div>
+  </div>
+</section>

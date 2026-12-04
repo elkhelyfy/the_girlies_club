@@ -1,0 +1,194 @@
+---
+import {
+  PiArrowRight,
+  PiCircleNotch,
+  PiEnvelopeSimple,
+  PiGift,
+  PiIdentificationCard,
+  PiLightning,
+  PiPhone,
+  PiTicket,
+  PiUser,
+  PiWarningCircle,
+} from "react-icons/pi";
+import Landing from "../layouts/Landing.astro";
+import AuthShell from "../components/auth/AuthShell.astro";
+import AuthField from "../components/auth/AuthField.astro";
+import PasswordInput from "../components/auth/PasswordInput";
+import glass from "../assets/kas_kabir.jpeg";
+import { allow } from "../lib/limit";
+import { MIN_PASSWORD, registerUser, safeNext, startUserSession } from "../lib/userAuth";
+
+const next = safeNext(Astro.url.searchParams.get("next"));
+
+if (Astro.locals.user) {
+  return Astro.redirect(next);
+}
+
+let error = "";
+let values = {
+  username: "",
+  name: "",
+  email: "",
+  phone: "",
+};
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  values = {
+    username: String(form.get("username") ?? "").trim(),
+    name: String(form.get("name") ?? "").trim(),
+    email: String(form.get("email") ?? "").trim(),
+    phone: String(form.get("phone") ?? "").trim(),
+  };
+  const password = String(form.get("password") ?? "");
+
+  if (!allow(`register:${Astro.clientAddress}`, 5, 60 * 60_000)) {
+    error = "Too many sign-ups from this connection. Please try again in a little while.";
+  } else {
+    const result = await registerUser({
+      username: values.username,
+      name: values.name,
+      email: values.email,
+      phone: values.phone,
+      password,
+    });
+
+    if (result.error) {
+      error = result.error;
+    } else if (result.user) {
+      await startUserSession(Astro.cookies, result.user.id, Astro.url.protocol === "https:");
+      return Astro.redirect(next, 303);
+    }
+  }
+}
+if (error) {
+  Astro.response.status = 400;
+}
+---
+
+<Landing
+  title="Join The Girlies Club — Register"
+  description="Create your Girlies Club member account: book workshops faster and track your reservations in Casablanca."
+>
+  <AuthShell
+    script="become a girlie"
+    panelTitle="Join the club,"
+    panelAccent="make pretty things"
+    image={glass}
+    imageAlt="A hand holding a wine glass painted with pink and white daisies and a gold bee"
+    sticker={["Join", "us!"]}
+    perks={[
+      { Icon: PiLightning, text: "Book your next workshop in a few taps" },
+      { Icon: PiTicket, text: "Keep your enrolment passes in one place" },
+      { Icon: PiGift, text: "Every workshop fills a loyalty circle, and milestones earn rewards" },
+    ]}
+  >
+    <header>
+      <p class="font-script text-2xl text-wine-500">sign up</p>
+      <h1 class="font-display mt-1 text-4xl leading-tight font-bold text-wine-800 sm:text-5xl">
+        Create your <span class="italic text-wine-500">profile</span>
+      </h1>
+      <p class="mt-3 leading-relaxed text-wine-950/65">It takes a minute, and you'll book faster every time after.</p>
+    </header>
+
+    {
+      error && (
+        <div class="mt-6 flex items-start gap-3 rounded-2xl border border-wine-300 bg-wine-50 px-4 py-3.5 text-sm font-medium text-wine-800" role="alert">
+          <PiWarningCircle className="mt-0.5 size-5 shrink-0 text-wine-600" aria-hidden="true" />
+          <p>{error}</p>
+        </div>
+      )
+    }
+
+    <form method="post" class="mt-8 space-y-5" data-auth-form>
+      <AuthField
+        id="username"
+        label="Username"
+        Icon={PiUser}
+        prefix="@"
+        type="text"
+        value={values.username}
+        autocomplete="username"
+        required
+        autofocus
+        placeholder="sarah_makes"
+        pattern="^[a-zA-Z0-9_.]+$"
+        title="Letters, numbers, underscores and periods only"
+        hint="Your unique club handle"
+      />
+
+      <AuthField
+        id="name"
+        label="Full name"
+        Icon={PiIdentificationCard}
+        type="text"
+        value={values.name}
+        autocomplete="name"
+        required
+        placeholder="e.g. Sarah Benali"
+      />
+
+      <div class="grid gap-5 sm:grid-cols-2">
+        <AuthField
+          id="email"
+          label="Email"
+          Icon={PiEnvelopeSimple}
+          type="email"
+          value={values.email}
+          autocomplete="email"
+          required
+          placeholder="sarah@example.com"
+          hint="For booking confirmations"
+        />
+        <AuthField
+          id="phone"
+          label="Phone"
+          Icon={PiPhone}
+          type="tel"
+          value={values.phone}
+          autocomplete="tel"
+          required
+          placeholder="06 12 34 56 78"
+          hint="On WhatsApp, for locations"
+        />
+      </div>
+
+      <PasswordInput
+        client:load
+        autoComplete="new-password"
+        minLength={MIN_PASSWORD}
+        maxLength={200}
+        placeholder={`At least ${MIN_PASSWORD} characters`}
+        meter
+      />
+
+      <button type="submit" class="group !mt-8 inline-flex h-14 w-full items-center justify-center gap-2 rounded-full bg-wine-600 text-base font-medium text-cream-100 shadow-[0_14px_30px_-14px] shadow-wine-700 transition-[background-color,transform] hover:bg-wine-700 active:scale-[0.98] disabled:opacity-70">
+        <span>Create my account</span>
+        <PiArrowRight className="size-5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" data-arrow />
+        <PiCircleNotch className="hidden size-5 animate-spin" aria-hidden="true" data-spinner />
+      </button>
+    </form>
+
+    <p class="mt-8 text-center text-sm text-wine-950/60">
+      Already a member?{" "}
+      <a
+        href={`/login${next !== "/dashboard" ? `?next=${encodeURIComponent(next)}` : ""}`}
+        class="font-semibold text-wine-600 underline decoration-wine-300 underline-offset-4 hover:decoration-wine-600"
+      >
+        Log in here
+      </a>
+    </p>
+  </AuthShell>
+</Landing>
+
+<script>
+  // Busy state on submit, so a slow connection never invites a double click.
+  document.querySelector<HTMLFormElement>("[data-auth-form]")?.addEventListener("submit", (event) => {
+    const form = event.currentTarget as HTMLFormElement;
+    const button = form.querySelector("button[type=submit]");
+    button?.setAttribute("disabled", "");
+    button?.querySelector("[data-arrow]")?.classList.add("hidden");
+    button?.querySelector("[data-spinner]")?.classList.remove("hidden");
+  });
+</script>

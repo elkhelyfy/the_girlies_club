@@ -1,0 +1,233 @@
+---
+/**
+ * Supplies: what's on the shelf, what the next two weeks of sessions need,
+ * and what to reorder. Restocks and corrections are recorded as stock moves.
+ */
+import { PiArrowDown, PiArrowUp, PiPackage, PiPlus, PiWarning } from "react-icons/pi";
+import StudioPage from "../../layouts/StudioPage.astro";
+import { CRAFTS } from "../../lib/content";
+import { FormError, back, flag, int, text } from "../../lib/forms";
+import { price } from "../../data/site";
+import {
+  deleteSupply,
+  getSupply,
+  isLow,
+  moveStock,
+  qty,
+  recentMoves,
+  saveSupply,
+  supplies,
+  upcomingNeeds,
+  type Supply,
+} from "../../lib/supplies";
+import { shortDay, ui } from "../../lib/ui";
+
+const PAGE = "/dashboard/supplies";
+const me = Astro.locals.user!;
+const num = (form: FormData, k: string) => {
+  const n = Number.parseFloat(String(form.get(k) ?? "").replace(",", "."));
+  return Number.isFinite(n) ? n : 0;
+};
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const intent = String(form.get("intent") ?? "");
+  const id = int(form, "id");
+  try {
+    if (intent === "move") {
+      const amount = Math.abs(num(form, "amount"));
+      if (!amount) throw new FormError("Enter how many.");
+      const kind = String(form.get("kind")) === "remove" ? -1 : 1;
+      await moveStock(id, kind * amount, kind > 0 ? "restock" : "adjust", text(form, "note", { max: 200 }), me.id);
+      return Astro.redirect(back(PAGE, { saved: kind > 0 ? "Restock recorded." : "Stock corrected." }));
+    }
+    if (intent === "save") {
+      const supplyId = await saveSupply(id || null, {
+        name: text(form, "name", { max: 80, required: "Name the supply." }),
+        craft: text(form, "craft", { max: 40 }),
+        unit: text(form, "unit", { max: 20 }) || "piece",
+        reorder_at: Math.max(0, num(form, "reorder_at")),
+        cost: int(form, "cost", { min: 0, max: 100000 }),
+        supplier: text(form, "supplier", { max: 120 }),
+        notes: text(form, "notes", { max: 500 }),
+        active: id ? flag(form, "active") : 1,
+      });
+      const start = Math.max(0, num(form, "start_stock"));
+      if (!id && start > 0) await moveStock(supplyId, start, "restock", "Starting count", me.id);
+      return Astro.redirect(back(PAGE, { saved: id ? "Supply saved." : "Supply added." }));
+    }
+    if (intent === "delete") {
+      await deleteSupply(id);
+      return Astro.redirect(back(PAGE, { saved: "Supply deleted." }));
+    }
+  } catch (e) {
+    if (e instanceof FormError) return Astro.redirect(back(PAGE, { error: e.message }));
+    throw e;
+  }
+  return Astro.redirect(PAGE);
+}
+
+const editId = Number(Astro.url.searchParams.get("edit")) || null;
+const [list, needs, moves, editing] = await Promise.all([
+  supplies({ includeInactive: true }),
+  upcomingNeeds(14),
+  recentMoves(20),
+  editId ? getSupply(editId) : Promise.resolve(undefined),
+]);
+const low = list.filter((s) => s.active && isLow(s));
+const short = needs.filter((n) => n.need > n.in_stock);
+const stockValue = list.reduce((n, s) => n + s.in_stock * s.cost, 0);
+const form: Partial<Supply> = editing ?? { unit: "piece", active: 1 };
+---
+
+<StudioPage title="Supplies" intro="Everything on the table is a promise. Keep the shelf counted, see what the next sessions need, and reorder in time.">
+  <ul class="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <li class:list={["rounded-3xl p-5", short.length ? "grain bg-wine-600 text-cream-100" : ui.panel]}>
+      <p class="font-display text-3xl font-bold tabular-nums">{short.length}</p>
+      <p class="text-sm">Short for the next 14 days</p>
+    </li>
+    <li class={ui.panel}><p class="font-display text-3xl font-bold text-wine-800 tabular-nums">{low.length}</p><p class="text-sm text-wine-950/65">At or below reorder level</p></li>
+    <li class={ui.panel}><p class="font-display text-3xl font-bold text-wine-800 tabular-nums">{list.filter((s) => s.active).length}</p><p class="text-sm text-wine-950/65">Supplies tracked</p></li>
+    <li class={ui.panel}><p class="font-display text-3xl font-bold text-wine-800 tabular-nums">{price(Math.round(stockValue))}</p><p class="text-sm text-wine-950/65">On the shelf (at cost)</p></li>
+  </ul>
+
+  <div class="grid grid-cols-1 gap-6 xl:grid-cols-[1.4fr_1fr]">
+    <div class="space-y-6">
+      <!-- prep list -->
+      <section class={ui.panel}>
+        <p class={ui.eyebrow}>next 14 days</p>
+        <h2 class={ui.h2}>Prep list</h2>
+        <p class="mt-1 text-sm text-wine-950/60">From the seats booked on upcoming sessions and what one seat of each format uses.</p>
+        {
+          needs.length ? (
+            <ul class="mt-4 grid gap-2">
+              {needs.map((n) => {
+                const missing = n.need - n.in_stock;
+                return (
+                  <li class:list={["flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl px-3.5 py-2.5 text-sm", missing > 0 ? "bg-[#fee4e2] text-[#7a1712]" : "bg-wine-50 text-wine-900"]}>
+                    <span class="flex items-center gap-2 font-medium">
+                      {missing > 0 && <PiWarning className="size-4 shrink-0" aria-hidden="true" />}
+                      {n.name}
+                    </span>
+                    <span class="shrink-0 tabular-nums">
+                      need <b>{qty(n.need)}</b> · have {qty(n.in_stock)} {n.unit}
+                      {missing > 0 && <b> · buy {qty(Math.ceil(missing))}</b>}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p class={`${ui.empty} mt-4`}>No booked sessions with a format in the next two weeks.</p>
+          )
+        }
+      </section>
+
+      <!-- stock -->
+      <section class={ui.panel}>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p class={ui.eyebrow}>the shelf</p>
+            <h2 class={ui.h2}>Stock</h2>
+          </div>
+          <a href={`${PAGE}?edit=0#supply-form`} class={ui.btnGhostSm}><PiPlus className="size-4" aria-hidden="true" /> Add supply</a>
+        </div>
+        <div class="mt-4 overflow-x-auto">
+          <table class={ui.table}>
+            <thead>
+              <tr><th class={ui.th}>Supply</th><th class={ui.th}>In stock</th><th class={ui.th}>Reorder at</th><th class={ui.th}>Restock / correct</th></tr>
+            </thead>
+            <tbody>
+              {list.map((s) => (
+                <tr class:list={[!s.active && "opacity-50"]}>
+                  <td class={ui.td}>
+                    <a href={`${PAGE}?edit=${s.id}#supply-form`} class="font-medium text-wine-900 hover:underline">{s.name}</a>
+                    <span class="block text-xs text-wine-950/50">{[s.craft, s.supplier].filter(Boolean).join(" · ") || "—"}</span>
+                  </td>
+                  <td class={ui.td}>
+                    <span class:list={["font-semibold tabular-nums", isLow(s) && "text-[#b42318]"]}>{qty(s.in_stock)}</span> <span class="text-wine-950/50">{s.unit}</span>
+                  </td>
+                  <td class={`${ui.td} tabular-nums text-wine-950/60`}>{s.reorder_at ? qty(s.reorder_at) : "—"}</td>
+                  <td class={ui.td}>
+                    <form method="post" class="flex items-center gap-1.5">
+                      <input type="hidden" name="id" value={s.id} />
+                      <input type="hidden" name="intent" value="move" />
+                      <input type="number" name="amount" min="0" step="0.5" placeholder="0" aria-label={`Amount of ${s.name}`} class="h-9 w-20 rounded-lg border border-wine-600/15 bg-white/80 px-2 text-right" />
+                      <button name="kind" value="add" class="grid size-9 place-items-center rounded-full bg-wine-600 text-cream-100" title="Add (restock)" aria-label={`Restock ${s.name}`}><PiArrowUp className="size-4" /></button>
+                      <button name="kind" value="remove" class="grid size-9 place-items-center rounded-full border border-wine-600/30 text-wine-700" title="Remove (correction)" aria-label={`Remove ${s.name}`}><PiArrowDown className="size-4" /></button>
+                    </form>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <div class="space-y-6">
+      <!-- editor -->
+      <section id="supply-form" class={`${ui.panel} scroll-mt-24`}>
+        <p class={ui.eyebrow}>{editing ? "edit" : "new"}</p>
+        <h2 class={ui.h2}>{editing ? editing.name : "Add a supply"}</h2>
+        <form method="post" class="mt-5 space-y-4">
+          <input type="hidden" name="id" value={editing?.id ?? ""} />
+          <label class={ui.label}>Name <input name="name" required maxlength="80" value={form.name ?? ""} class={ui.input} placeholder="Wine glasses" /></label>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label class={ui.label}>
+              Craft
+              <select name="craft" class={ui.input}>
+                <option value="">Any / studio</option>
+                {CRAFTS.map((c) => <option selected={form.craft === c}>{c}</option>)}
+              </select>
+            </label>
+            <label class={ui.label}>Unit <input name="unit" maxlength="20" value={form.unit ?? "piece"} class={ui.input} placeholder="glass, skein, pot…" /></label>
+          </div>
+          <div class="grid gap-3 sm:grid-cols-3">
+            <label class={ui.label}>Reorder at <input type="number" name="reorder_at" min="0" step="0.5" value={form.reorder_at ?? 0} class={ui.input} /></label>
+            <label class={ui.label}>Cost (DH / unit) <input type="number" name="cost" min="0" value={form.cost ?? 0} class={ui.input} /></label>
+            {!editing && <label class={ui.label}>Starting count <input type="number" name="start_stock" min="0" step="0.5" value="0" class={ui.input} /></label>}
+          </div>
+          <label class={ui.label}>Supplier <input name="supplier" maxlength="120" value={form.supplier ?? ""} class={ui.input} placeholder="Where to buy it" /></label>
+          <label class={ui.label}>Notes <input name="notes" maxlength="500" value={form.notes ?? ""} class={ui.input} /></label>
+          {editing && <label class="flex items-center gap-2 text-sm font-medium text-wine-900"><input type="checkbox" name="active" checked={editing.active === 1} class="size-4 accent-wine-600" /> Still in use</label>}
+          <div class="flex flex-wrap gap-3">
+            <button class={ui.btn} name="intent" value="save">{editing ? "Save" : "Add supply"}</button>
+            {editing && <a href={PAGE} class={ui.btnGhost}>New instead</a>}
+          </div>
+        </form>
+        {editing && (
+          <form method="post" class="mt-4">
+            <input type="hidden" name="id" value={editing.id} />
+            <button class={ui.btnDangerSm} name="intent" value="delete" data-confirm={`Delete ${editing.name} and its history?`}>Delete supply</button>
+          </form>
+        )}
+      </section>
+
+      <!-- history -->
+      <section class={ui.panel}>
+        <p class={ui.eyebrow}>history</p>
+        <h2 class={ui.h2}>Recent moves</h2>
+        {
+          moves.length ? (
+            <ul class="mt-4 space-y-2 text-sm">
+              {moves.map((m) => (
+                <li class="flex items-center justify-between gap-3 rounded-xl bg-wine-50/70 px-3 py-2">
+                  <span class="flex min-w-0 items-center gap-2">
+                    <PiPackage className="size-4 shrink-0 text-wine-500" aria-hidden="true" />
+                    <span class="truncate">{m.name}<span class="text-wine-950/50"> · {m.reason === "used" ? m.event_name ?? "a session" : m.note || m.reason}</span></span>
+                  </span>
+                  <span class:list={["shrink-0 font-semibold tabular-nums", m.change < 0 ? "text-[#b42318]" : "text-[#15803d]"]}>
+                    {m.change > 0 ? "+" : ""}{qty(m.change)} <span class="text-xs font-normal text-wine-950/45">{shortDay(m.created_at)}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p class={`${ui.empty} mt-4`}>Restocks, corrections and session usage will show up here.</p>
+          )
+        }
+      </section>
+    </div>
+  </div>
+</StudioPage>

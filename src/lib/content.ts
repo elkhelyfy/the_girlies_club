@@ -9,11 +9,11 @@ export const LEVELS = ["Beginner", "Intermediate", "Advanced", "All levels"] as 
 
 /** Colour families used across cards. Each has an ink and a soft surface. */
 export const TONES = {
-  blush: { label: "Blush", accent: "#c2185b", soft: "#fbe6ec", surface: "linear-gradient(150deg, #fccee8 0%, #ff8c8c 100%)" },
+  blush: { label: "Blush", accent: "var(--burgundy)", soft: "var(--burgundy-tint)", surface: "linear-gradient(150deg, var(--pink-soft) 0%, var(--coral) 100%)" },
   peri: { label: "Periwinkle", accent: "#2b4cf5", soft: "#dbeafe", surface: "linear-gradient(150deg, #bedbff 0%, #abbffb 100%)" },
-  amber: { label: "Amber", accent: "#b45309", soft: "#fef3c6", surface: "linear-gradient(150deg, #ffefa7 0%, #ffb753 100%)" },
-  mint: { label: "Mint", accent: "#1d7a4c", soft: "#dcfce7", surface: "linear-gradient(150deg, #a4f4cf 0%, #5ee9b5 100%)" },
-  cream: { label: "Cream", accent: "#9a3412", soft: "#ffedd4", surface: "linear-gradient(150deg, #ffedd4 0%, #fef3c6 100%)" },
+  amber: { label: "Amber", accent: "var(--warn)", soft: "var(--warn-soft)", surface: "linear-gradient(150deg, #ffefa7 0%, #ffb753 100%)" },
+  mint: { label: "Mint", accent: "var(--ok)", soft: "var(--ok-soft)", surface: "linear-gradient(150deg, #a4f4cf 0%, #5ee9b5 100%)" },
+  cream: { label: "Cream", accent: "#9a3412", soft: "#ffedd4", surface: "linear-gradient(150deg, #ffedd4 0%, var(--warn-soft) 100%)" },
   lime: { label: "Lime", accent: "#4d7c0f", soft: "#f0fb7f", surface: "linear-gradient(150deg, #f0fb7f 0%, #e4fb53 100%)" },
 } as const;
 export type Tone = keyof typeof TONES;
@@ -106,6 +106,9 @@ export type WallPost = {
   tall: number;
   published: number;
   created_at: string;
+  /** Shared by a member from her dashboard (waits for approval). */
+  user_id?: number | null;
+  event_id?: number | null;
 };
 
 export function wallPosts(opts: { limit?: number; includeHidden?: boolean } = {}): Promise<WallPost[]> {
@@ -150,6 +153,9 @@ export type Testimonial = {
   tone: string;
   position: number;
   published: number;
+  /** A member's review from her dashboard (waits for approval). */
+  user_id?: number | null;
+  event_id?: number | null;
 };
 
 export function testimonials(includeHidden = false): Promise<Testimonial[]> {

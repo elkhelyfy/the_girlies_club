@@ -1,0 +1,282 @@
+---
+import { PiGift } from "react-icons/pi";
+import MemberLayout from "../../layouts/MemberLayout.astro";
+import { getMemberLoyalty } from "../../lib/loyalty";
+
+const user = Astro.locals.user;
+if (!user) {
+  return Astro.redirect("/login?next=/dashboard/rewards");
+}
+
+const loyalty = await getMemberLoyalty(user.id);
+
+const when = (stamp: string) =>
+  new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(new Date(`${stamp.replace(" ", "T")}Z`));
+
+const state = (m: (typeof loyalty.milestones)[number]) => (m.ready > 0 ? "ready" : m.nextAt === null ? "done" : "locked");
+---
+
+<MemberLayout title="Rewards" description="What your circles earn at The Girlies Club.">
+  <div class="rewards-page">
+    <header class="page-head">
+      <span class="gc-eyebrow">What circles earn</span>
+      <h1 class="page-title display">Rewards</h1>
+      <p class="page-sub">
+        The studio chooses the rewards. When you reach one, it's ready: show your member pass at your next workshop and the
+        team hands it over. You have <b class="tabular">{loyalty.circles} circle{loyalty.circles === 1 ? "" : "s"}</b>.
+      </p>
+    </header>
+
+    {
+      loyalty.milestones.length === 0 ? (
+        <p class="empty">No rewards yet. The team is preparing them, so keep filling your circles!</p>
+      ) : (
+        <ul class="reward-grid">
+          {loyalty.milestones.map((m) => {
+            const s = state(m);
+            const target = m.nextAt ?? m.circles;
+            const base = m.repeats ? target - m.circles : 0;
+            const pct = s === "locked" ? Math.round(((loyalty.circles - base) / m.circles) * 100) : 100;
+            return (
+              <li class={`reward reward--${s}`}>
+                <div class="reward__top">
+                  <span class="reward__emoji" aria-hidden="true"><PiGift className="size-[1em] text-wine-600" /></span>
+                  <span class="reward__need tabular">
+                    {m.circles} circle{m.circles === 1 ? "" : "s"}
+                    {m.repeats ? " · every time" : ""}
+                  </span>
+                </div>
+                <h2 class="reward__title">{m.title}</h2>
+                {m.description && <p class="reward__desc">{m.description}</p>}
+
+                <div class="reward__foot">
+                  {s === "ready" ? (
+                    <span class="pill pill--ready">Ready to collect{m.ready > 1 ? ` ×${m.ready}` : ""}</span>
+                  ) : s === "done" ? (
+                    <span class="pill pill--done">Collected ✓</span>
+                  ) : (
+                    <>
+                      <div class="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={`Progress to ${m.title}`}>
+                        <span style={`--pct: ${Math.max(0, pct)}%`} />
+                      </div>
+                      <span class="reward__togo tabular">
+                        {m.toGo} to go{m.given > 0 ? ` · collected ${m.given}×` : ""}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )
+    }
+
+    <section class="history" aria-labelledby="history-title">
+      <h2 id="history-title" class="history__title">Collected</h2>
+      {
+        loyalty.redemptions.length ? (
+          <ul class="history__list">
+            {loyalty.redemptions.map((r) => (
+              <li>
+                <span>{r.title}</span>
+                <span class="muted tabular">
+                  {r.round > 1 ? `Round ${r.round} · ` : ""}
+                  {when(r.created_at)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p class="muted">Nothing collected yet. Your first reward is on its way.</p>
+        )
+      }
+    </section>
+  </div>
+</MemberLayout>
+
+<style>
+  .rewards-page {
+    display: flex;
+    flex-direction: column;
+    gap: 1.75rem;
+  }
+
+  .page-head {
+    padding-bottom: 1.5rem;
+    border-bottom: var(--hairline);
+  }
+
+  .page-title {
+    font-size: clamp(1.8rem, 1.3rem + 1.6vw, 2.6rem);
+    color: var(--burgundy-dark);
+    line-height: 1.08;
+    margin: 4px 0 6px;
+  }
+
+  .page-sub {
+    max-width: 60ch;
+    margin: 0;
+    color: var(--ink-60);
+    line-height: 1.5;
+  }
+
+  .page-sub b {
+    color: var(--burgundy);
+  }
+
+  .empty,
+  .muted {
+    margin: 0;
+    color: var(--ink-60);
+    font-size: 0.9rem;
+  }
+
+  .reward-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 1.1rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .reward {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 1.2rem 1.25rem;
+    border: var(--edge);
+    border-radius: var(--r-lg);
+    background: var(--paper);
+    box-shadow: var(--float);
+  }
+
+  .reward--ready {
+    background: var(--burgundy);
+    color: var(--parchment);
+  }
+
+  .reward--done {
+    background: var(--cream);
+  }
+
+  .reward__top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .reward__emoji {
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    border: var(--edge);
+    border-radius: 50%;
+    background: var(--burgundy-tint);
+    font-size: 1.4rem;
+  }
+
+  .reward__need {
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    opacity: 0.75;
+  }
+
+  .reward__title {
+    font-family: var(--font-display);
+    font-size: 1.2rem;
+    line-height: 1.2;
+    color: inherit;
+  }
+
+  .reward--locked .reward__title,
+  .reward--done .reward__title {
+    color: var(--burgundy-dark);
+  }
+
+  .reward__desc {
+    margin: 0;
+    font-size: 0.88rem;
+    line-height: 1.45;
+    opacity: 0.8;
+  }
+
+  .reward__foot {
+    display: grid;
+    gap: 6px;
+    margin-top: auto;
+    padding-top: 0.5rem;
+  }
+
+  .reward__togo {
+    font-size: 0.8rem;
+    color: var(--ink-60);
+  }
+
+  .bar {
+    height: 8px;
+    border-radius: var(--r-pill);
+    background: var(--burgundy-tint);
+    overflow: hidden;
+  }
+
+  .bar span {
+    display: block;
+    width: var(--pct);
+    height: 100%;
+    border-radius: inherit;
+    background: var(--heat);
+  }
+
+  .pill {
+    justify-self: start;
+    padding: 4px 12px;
+    border-radius: var(--r-pill);
+    font-size: 0.8rem;
+    font-weight: 700;
+  }
+
+  .pill--ready {
+    background: var(--parchment);
+    color: var(--burgundy-dark);
+  }
+
+  .pill--done {
+    background: var(--ok-soft);
+    color: var(--ok);
+  }
+
+  .history {
+    padding: 1.25rem 1.4rem;
+    border: var(--hairline-strong);
+    border-radius: var(--r-lg);
+  }
+
+  .history__title {
+    margin-bottom: 0.75rem;
+    font-family: var(--font-body);
+    font-size: 1rem;
+    font-weight: 600;
+    text-transform: none;
+  }
+
+  .history__list {
+    display: grid;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .history__list li {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding-bottom: 0.5rem;
+    border-bottom: var(--hairline);
+  }
+</style>

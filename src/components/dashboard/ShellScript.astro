@@ -1,0 +1,61 @@
+---
+/** Drawer + avatar menu behaviour, shared by both dashboard layouts. */
+---
+
+<script>
+  const burger = document.querySelector<HTMLButtonElement>("[data-dash-burger]");
+  const closeBtn = document.querySelector<HTMLButtonElement>("[data-dash-close]");
+  const sidebar = document.querySelector<HTMLElement>("[data-dash-sidebar]");
+  const backdrop = document.querySelector<HTMLElement>("[data-dash-backdrop]");
+
+  function toggleSidebar(open?: boolean) {
+    if (!sidebar) return;
+    const willOpen = open ?? !sidebar.hasAttribute("data-open");
+    sidebar.toggleAttribute("data-open", willOpen);
+    backdrop?.toggleAttribute("data-open", willOpen);
+    burger?.setAttribute("aria-expanded", String(willOpen));
+    document.documentElement.style.overflow = willOpen ? "hidden" : "";
+    if (willOpen) closeBtn?.focus();
+  }
+
+  burger?.addEventListener("click", () => toggleSidebar(true));
+  closeBtn?.addEventListener("click", () => {
+    toggleSidebar(false);
+    burger?.focus();
+  });
+  backdrop?.addEventListener("click", () => toggleSidebar(false));
+
+  // Desktop: fold the sidebar to an icon rail, remembered across pages.
+  const collapse = document.querySelector<HTMLButtonElement>("[data-dash-collapse]");
+  const syncCollapse = () => {
+    const folded = document.documentElement.classList.contains("dash-collapsed");
+    collapse?.setAttribute("aria-expanded", String(!folded));
+    collapse?.setAttribute("aria-label", folded ? "Expand the menu" : "Collapse the menu");
+    collapse?.setAttribute("title", folded ? "Expand the menu" : "Collapse the menu");
+  };
+  collapse?.addEventListener("click", () => {
+    const folded = document.documentElement.classList.toggle("dash-collapsed");
+    try {
+      localStorage.setItem("dash-collapsed", folded ? "1" : "0");
+    } catch {}
+    syncCollapse();
+  });
+  syncCollapse();
+
+  const menu = document.querySelector<HTMLDetailsElement>("[data-user-menu]");
+  document.addEventListener("click", (e) => {
+    if (menu?.open && !menu.contains(e.target as Node)) menu.open = false;
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (sidebar?.hasAttribute("data-open")) {
+      toggleSidebar(false);
+      burger?.focus();
+    }
+    if (menu?.open) {
+      menu.open = false;
+      menu.querySelector("summary")?.focus();
+    }
+  });
+</script>

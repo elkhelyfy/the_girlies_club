@@ -1,0 +1,93 @@
+---
+/** Public "on se déplace" request page: no account needed. */
+import { PiCheckCircleFill, PiConfetti, PiSealCheck } from "react-icons/pi";
+import Landing from "../layouts/Landing.astro";
+import NavBar from "../components/landing/NavBar.astro";
+import Footer from "../components/landing/Footer.astro";
+import PrivateRequestForm from "../components/PrivateRequestForm.astro";
+import { privateEvents } from "../data/site";
+import { FormError } from "../lib/forms";
+import { allow } from "../lib/limit";
+import { createRequest, requestFromForm } from "../lib/requests";
+import { workshops as listWorkshops } from "../lib/workshops";
+
+let error = "";
+let sentCode = "";
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  try {
+    if (!allow(`private-public:${Astro.clientAddress}`, 5, 60 * 60_000)) throw new FormError("A few requests came from here already. Message us on Instagram instead.");
+    const r = await createRequest(requestFromForm(form, Astro.locals.user ?? null));
+    sentCode = r.code;
+  } catch (e) {
+    if (!(e instanceof FormError)) throw e;
+    error = e.message;
+    Astro.response.status = 400;
+  }
+}
+
+const formats = await listWorkshops();
+const s = Astro.locals.settings;
+---
+
+<Landing
+  title="Private craft party in Casablanca — The Girlies Club"
+  description="Birthdays, EVJF, baby showers and team days: The Girlies Club brings a full craft workshop to you. Ask for a quote."
+>
+  <NavBar />
+  <main id="main" class="bg-cream-100">
+    <section class="relative overflow-hidden px-5 pt-14 pb-20 sm:px-8 lg:pt-20">
+      <div aria-hidden="true" class="pointer-events-none absolute inset-0">
+        <div class="absolute -top-40 -right-32 size-[30rem] rounded-full bg-wine-200/60 blur-3xl"></div>
+        <div class="dots absolute top-16 left-[6%] hidden h-24 w-32 text-wine-300/60 md:block"></div>
+      </div>
+      <div class="relative mx-auto grid max-w-6xl gap-10 lg:grid-cols-[0.9fr_1.1fr]">
+        <div>
+          <p class="font-script text-3xl text-wine-500">on se déplace</p>
+          <h1 class="font-display mt-1 text-5xl leading-[0.98] font-bold text-wine-700 sm:text-6xl">
+            Your party, <span class="italic text-wine-500">our craft table</span>
+          </h1>
+          <p class="mt-5 text-lg text-wine-950/70">Tell us the occasion, the date and how many girls. We reply with a quote within two days.</p>
+          <ul class="mt-8 space-y-5">
+            {
+              privateEvents.points.map((p) => (
+                <li class="flex gap-3">
+                  <PiCheckCircleFill className="mt-0.5 size-6 shrink-0 text-wine-600" aria-hidden="true" />
+                  <span>
+                    <b class="font-display block text-lg text-wine-800">{p.title}</b>
+                    <span class="text-wine-950/65">{p.body}</span>
+                  </span>
+                </li>
+              ))
+            }
+          </ul>
+          <p class="mt-8 text-sm text-wine-950/55">{s.private_note}</p>
+        </div>
+
+        <div class="rounded-[2rem] bg-cream-50 p-6 shadow-[0_30px_60px_-40px] shadow-wine-900/60 ring-1 ring-wine-600/10 sm:p-8">
+          {
+            sentCode ? (
+              <div class="py-10 text-center">
+                <span class="mx-auto grid size-16 place-items-center rounded-full bg-wine-600 text-cream-100"><PiSealCheck className="size-8" aria-hidden="true" /></span>
+                <h2 class="font-display mt-5 text-3xl font-bold text-wine-800">Request sent!</h2>
+                <p class="mt-2 text-wine-950/65">Your reference is <b class="font-mono">{sentCode}</b>. We'll reply with a quote within two days.</p>
+                <p class="mt-4 text-sm text-wine-950/55">
+                  {Astro.locals.user ? <a href="/dashboard/private" class="font-medium text-wine-600 underline">Follow it in your dashboard</a> : <>Have an account? <a href="/login?next=/dashboard/private" class="font-medium text-wine-600 underline">Log in</a> to follow your requests.</>}
+                </p>
+              </div>
+            ) : (
+              <>
+                <p class="flex items-center gap-2 font-script text-2xl text-wine-500"><PiConfetti className="size-6" aria-hidden="true" />plan my party</p>
+                <h2 class="font-display mb-6 text-3xl font-semibold text-wine-800">Ask for a quote</h2>
+                {error && <p class="mb-5 rounded-2xl bg-wine-50 px-4 py-3 text-sm font-medium text-wine-800 ring-1 ring-wine-300" role="alert">{error}</p>}
+                <PrivateRequestForm workshops={formats} member={Astro.locals.user ?? null} />
+              </>
+            )
+          }
+        </div>
+      </div>
+    </section>
+  </main>
+  <Footer />
+</Landing>

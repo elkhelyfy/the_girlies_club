@@ -1,0 +1,37 @@
+---
+import StudioPage from "../../../../layouts/StudioPage.astro";
+import EventForm from "../../../../components/admin/EventForm.astro";
+import { workshops as listWorkshops } from "../../../../lib/workshops";
+import { getEvent, locations, saveEvent } from "../../../../lib/bookings";
+import { eventFromForm, withFlash } from "../../../../lib/adminActions";
+import { FormError } from "../../../../lib/forms";
+import { UploadError } from "../../../../lib/images";
+
+const id = Number(Astro.params.id);
+const event = await getEvent(id);
+if (!event) return Astro.redirect(withFlash("/dashboard/events", { error: "That event doesn't exist." }));
+
+let error = "";
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  try {
+    await saveEvent(id, await eventFromForm(form, event));
+    return Astro.redirect(withFlash(`/dashboard/events/${id}`, { saved: "Event updated." }));
+  } catch (e) {
+    if (!(e instanceof FormError || e instanceof UploadError)) throw e;
+    error = e.message;
+  }
+}
+
+// Archived locations still show if this event uses one.
+const options = (await locations({ includeInactive: true })).filter((l) => l.active || l.id === event.location_id);
+const formats = await listWorkshops({ includeInactive: true });
+---
+
+<StudioPage title={`Edit “${event.name}”`}>
+  <a class="back-link" href={`/dashboard/events/${id}`}>← Back to the event</a>
+  {error && <p class="flash flash--err" role="alert">{error}</p>}
+  <section class="panel">
+    <EventForm values={event} locations={options} workshops={formats} submitLabel="Save changes" cancelHref={`/dashboard/events/${id}`} />
+  </section>
+</StudioPage>

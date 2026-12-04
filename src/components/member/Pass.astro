@@ -1,0 +1,59 @@
+---
+import { qrSvg } from "../../lib/qr";
+
+/**
+ * A ticket with a QR code: the enrolment pass for one booking, or the
+ * member's own pass. The team scans it at the door with /dashboard/scan.
+ */
+interface Props {
+  code: string;
+  eyebrow: string;
+  title: string;
+  /** Small lines under the title (date, time, place…). */
+  details?: string[];
+  /** "member" is the burgundy card, "booking" the cream ticket. */
+  variant?: "member" | "booking";
+  /** Shown over the code, e.g. "Checked in ✓". */
+  stamp?: string;
+}
+
+const { code, eyebrow, title, details = [], variant = "booking", stamp } = Astro.props;
+const svg = qrSvg(code, { color: "#2a0110" });
+const member = variant === "member";
+---
+
+<article
+  class:list={[
+    "relative flex items-stretch overflow-hidden rounded-2xl ring-1",
+    member ? "bg-wine-600 text-cream-100 ring-wine-700" : "bg-cream-50 text-wine-900 ring-wine-600/15",
+  ]}
+>
+  <div class="flex min-w-0 flex-1 flex-col justify-center gap-1 p-4 sm:p-5">
+    <span class:list={["text-[0.65rem] font-semibold tracking-[0.16em] uppercase", member ? "text-cream-200/80" : "text-wine-500"]}>{eyebrow}</span>
+    <h3 class="font-display text-lg leading-tight font-bold [overflow-wrap:anywhere]">{title}</h3>
+    {
+      details.length > 0 && (
+        <ul class:list={["mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs", member ? "text-cream-100/80" : "text-wine-950/60"]}>
+          {details.map((d) => (
+            <li>{d}</li>
+          ))}
+        </ul>
+      )
+    }
+    <span class:list={["mt-2 font-mono text-xs font-semibold tracking-[0.14em]", member ? "text-cream-100" : "text-wine-700"]}>{code}</span>
+  </div>
+
+  <!-- perforation -->
+  <div class="relative w-0 border-l-2 border-dashed border-current/20 my-3" aria-hidden="true"></div>
+
+  <div class="relative grid shrink-0 place-items-center p-3 sm:p-4">
+    <div class:list={["size-28 rounded-xl bg-white p-1.5 sm:size-32", stamp && "opacity-25"]} set:html={svg} />
+    {
+      stamp && (
+        <span class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-8 rounded-full border-2 border-wine-600 bg-cream-50 px-3 py-1 text-xs font-bold tracking-wide whitespace-nowrap text-wine-600 uppercase">
+          {stamp}
+        </span>
+      )
+    }
+  </div>
+</article>

@@ -2,6 +2,7 @@ import { randomInt } from "node:crypto";
 import { all, exec, get, transaction, type Runner } from "./db";
 import { todayISO, type Settings } from "./content";
 import { longDay } from "./dates";
+import { freeSeatReady, useFreeSeat } from "./loyalty";
 
 /* ==========================================================================
    Statuses
@@ -24,21 +25,21 @@ export const EVENT_STATUS_KEYS = Object.keys(EVENT_STATUS) as EventStatus[];
  */
 export const PHASE = {
   draft: { label: "Draft", color: "#6b7280", soft: "#f3f4f6" },
-  open: { label: "Open", color: "#15803d", soft: "#dcfce7" },
-  full: { label: "Full", color: "#c2185b", soft: "#fce7f3" },
-  closed: { label: "Bookings closed", color: "#b45309", soft: "#fef3c6" },
-  cancelled: { label: "Cancelled", color: "#b91c1c", soft: "#fee2e2" },
+  open: { label: "Open", color: "var(--ok)", soft: "var(--ok-soft)" },
+  full: { label: "Full", color: "var(--burgundy)", soft: "var(--burgundy-tint)" },
+  closed: { label: "Bookings closed", color: "var(--warn)", soft: "var(--warn-soft)" },
+  cancelled: { label: "Cancelled", color: "var(--danger)", soft: "var(--danger-soft)" },
   done: { label: "Done", color: "#4b5563", soft: "#e5e7eb" },
 } as const;
 export type Phase = keyof typeof PHASE;
 
 export const RESERVATION_STATUS = {
-  pending: { label: "New request", color: "#b45309", soft: "#fef3c6", holdsSeat: true },
-  confirmed: { label: "Confirmed", color: "#15803d", soft: "#dcfce7", holdsSeat: true },
+  pending: { label: "New request", color: "var(--warn)", soft: "var(--warn-soft)", holdsSeat: true },
+  confirmed: { label: "Confirmed", color: "var(--ok)", soft: "var(--ok-soft)", holdsSeat: true },
   waitlist: { label: "Wait list", color: "#2b4cf5", soft: "#dbeafe", holdsSeat: false },
-  attended: { label: "Came 🌸", color: "#7e22ce", soft: "#f3e8ff", holdsSeat: true },
+  attended: { label: "Came", color: "#7e22ce", soft: "#f3e8ff", holdsSeat: true },
   no_show: { label: "No-show", color: "#4b5563", soft: "#e5e7eb", holdsSeat: false },
-  cancelled: { label: "Cancelled", color: "#b91c1c", soft: "#fee2e2", holdsSeat: false },
+  cancelled: { label: "Cancelled", color: "var(--danger)", soft: "var(--danger-soft)", holdsSeat: false },
 } as const;
 export type ReservationStatus = keyof typeof RESERVATION_STATUS;
 export const RESERVATION_STATUS_KEYS = Object.keys(RESERVATION_STATUS) as ReservationStatus[];
@@ -47,8 +48,10 @@ const HOLDING_SQL = HOLDING.map((s) => `'${s}'`).join(",");
 
 export const PAYMENT = {
   unpaid: { label: "Not paid", color: "#4b5563", soft: "#f3f4f6" },
-  deposit: { label: "Deposit", color: "#b45309", soft: "#fef3c6" },
-  paid: { label: "Paid", color: "#15803d", soft: "#dcfce7" },
+  deposit: { label: "Deposit", color: "var(--warn)", soft: "var(--warn-soft)" },
+  paid: { label: "Paid", color: "var(--ok)", soft: "var(--ok-soft)" },
+  pass: { label: "Girlies Pass", color: "#920233", soft: "#fbe3ea" },
+  gift: { label: "Gift card", color: "#9a5a0c", soft: "#fbefd9" },
 } as const;
 export type Payment = keyof typeof PAYMENT;
 export const PAYMENT_KEYS = Object.keys(PAYMENT) as Payment[];
@@ -64,8 +67,15 @@ export const SOURCES = {
 export type Source = keyof typeof SOURCES;
 export const SOURCE_KEYS = Object.keys(SOURCES) as Source[];
 
-/** Most seats one person can request online. The team can add more by hand. */
-export const MAX_SEATS_ONLINE = 4;
+/** Most seats one person can request online (herself and her friends). The team can add more by hand. */
+export const MAX_SEATS_ONLINE = 6;
+
+/** What a booking costs, in SQL, on reservations `r` joined to events `e`. */
+export const AMOUNT_SQL = "(COALESCE(r.total, r.seats * e.price) - r.discount)";
+
+/** What a booking costs: its own total (group bookings with types) or seats × the session price, minus any discount. */
+export const amountDue = (r: { seats: number; total?: number | null; discount?: number | null }, eventPrice: number) =>
+  Math.max(0, (r.total ?? r.seats * eventPrice) - (r.discount ?? 0));
 
 /* ==========================================================================
    Locations
@@ -148,6 +158,10 @@ type EventTable = {
   is_new: number;
   status: EventStatus;
   location_id: number | null;
+  /** The format this session is made from (workshops.id). */
+  workshop_id: number | null;
+  /** public: on the calendar · private: made for one group, never listed. */
+  visibility: "public" | "private";
   notes: string;
 };
 
@@ -205,7 +219,8 @@ function hydrate(rows: unknown[]): EventRow[] {
 }
 
 /** What visitors can see: open and closed events, plus cancelled ones on the calendar. */
-const PUBLIC = (withCancelled: boolean) => `e.status IN ('open','closed'${withCancelled ? ",'cancelled'" : ""})`;
+const PUBLIC = (withCancelled: boolean) =>
+  `e.visibility = 'public' AND e.status IN ('open','closed'${withCancelled ? ",'cancelled'" : ""})`;
 
 export async function upcomingEvents(opts: { limit?: number; withCancelled?: boolean } = {}): Promise<EventRow[]> {
   return hydrate(
@@ -267,19 +282,19 @@ export type EventInput = Omit<EventTable, "id">;
 export async function saveEvent(id: number | null, e: EventInput): Promise<number> {
   const values = [
     e.name, e.craft, e.level, e.date, e.start_time, e.end_time, e.capacity, e.held_seats, e.price, e.blurb,
-    e.image, e.alt, e.tone, e.is_new, e.status, e.location_id, e.notes,
+    e.image, e.alt, e.tone, e.is_new, e.status, e.location_id, e.workshop_id, e.visibility, e.notes,
   ];
   if (id) {
     await exec(
       `UPDATE events SET name=?, craft=?, level=?, date=?, start_time=?, end_time=?, capacity=?, held_seats=?, price=?,
-        blurb=?, image=?, alt=?, tone=?, is_new=?, status=?, location_id=?, notes=? WHERE id=?`,
+        blurb=?, image=?, alt=?, tone=?, is_new=?, status=?, location_id=?, workshop_id=?, visibility=?, notes=? WHERE id=?`,
       [...values, id],
     );
     return id;
   }
   const row = await get<{ id: number }>(
     `INSERT INTO events (name, craft, level, date, start_time, end_time, capacity, held_seats, price, blurb, image, alt,
-      tone, is_new, status, location_id, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+      tone, is_new, status, location_id, workshop_id, visibility, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
     values,
   );
   return row!.id;
@@ -301,7 +316,7 @@ export async function duplicateEvent(id: number): Promise<number | null> {
     name: e.name, craft: e.craft, level: e.level, date: next.toISOString().slice(0, 10),
     start_time: e.start_time, end_time: e.end_time, capacity: e.capacity, held_seats: 0, price: e.price,
     blurb: e.blurb, image: e.image, alt: e.alt, tone: e.tone, is_new: 0, status: "draft",
-    location_id: e.location_id, notes: e.notes,
+    location_id: e.location_id, workshop_id: e.workshop_id, visibility: e.visibility, notes: e.notes,
   });
 }
 
@@ -313,6 +328,7 @@ export type Reservation = {
   id: number;
   code: string;
   event_id: number;
+  user_id?: number | null;
   name: string;
   phone: string;
   instagram: string;
@@ -323,9 +339,48 @@ export type Reservation = {
   source: Source;
   message: string;
   admin_notes: string;
+  checked_in_at?: string | null;
+  /** DH for the whole booking, or null when it's simply seats × the session price. */
+  total?: number | null;
+  /** DH taken off, e.g. a free-seat reward. */
+  discount?: number;
   created_at: string;
   updated_at: string;
 };
+
+/** One person on a booking, with the types she picked. */
+export type GuestLine = { name: string; options: { id: number | null; name: string; price: number }[] };
+export type BookingGuest = GuestLine & { id: number; subtotal: number };
+
+/** Everyone on these bookings, keyed by reservation id. */
+export async function guestsFor(reservationIds: number[], run?: Runner): Promise<Map<number, BookingGuest[]>> {
+  const map = new Map<number, BookingGuest[]>();
+  if (!reservationIds.length) return map;
+  const ids = [...new Set(reservationIds)].filter(Number.isInteger);
+  const marks = ids.map(() => "?").join(",");
+  const guests = await all<{ id: number; reservation_id: number; name: string }>(
+    `SELECT id, reservation_id, name FROM reservation_guests WHERE reservation_id IN (${marks}) ORDER BY reservation_id, position, id`,
+    ids,
+    run,
+  );
+  if (!guests.length) return map;
+  const options = await all<{ guest_id: number; option_id: number | null; name: string; price: number }>(
+    `SELECT guest_id, option_id, name, price FROM reservation_guest_options
+     WHERE guest_id IN (${guests.map(() => "?").join(",")}) ORDER BY id`,
+    guests.map((g) => g.id),
+    run,
+  );
+  for (const g of guests) {
+    const mine = options.filter((o) => o.guest_id === g.id).map((o) => ({ id: o.option_id, name: o.name, price: o.price }));
+    const line: BookingGuest = { id: g.id, name: g.name, options: mine, subtotal: mine.reduce((n, o) => n + o.price, 0) };
+    map.set(g.reservation_id, [...(map.get(g.reservation_id) ?? []), line]);
+  }
+  return map;
+}
+
+/** "Sara: Crochet + Painting · Lina: Painting" for messages and exports. */
+export const guestSummary = (guests: GuestLine[]) =>
+  guests.map((g) => `${g.name}: ${g.options.map((o) => o.name).join(" + ")}`).join(" · ");
 
 export type ReservationWithEvent = Reservation & {
   event_name: string;
@@ -414,7 +469,13 @@ export async function reservationCounts(
 export type ReservationInput = Pick<
   Reservation,
   "name" | "phone" | "instagram" | "email" | "seats" | "status" | "payment" | "source" | "message" | "admin_notes"
->;
+> & {
+  user_id?: number | null;
+  /** Group bookings on a session with types: everyone and what they picked. seats = guests.length. */
+  guests?: GuestLine[];
+  /** Use the member's free-seat reward on this booking (online, signed in). */
+  useFreeSeat?: boolean;
+};
 
 export class BookingError extends Error {}
 
@@ -427,7 +488,7 @@ export function createReservation(
   eventId: number,
   input: ReservationInput,
   opts: { online?: boolean } = {},
-): Promise<{ id: number; code: string; status: ReservationStatus }> {
+): Promise<{ id: number; code: string; status: ReservationStatus; total: number | null; discount: number }> {
   return transaction(async (run) => {
     // Lock the event row so concurrent bookings for it wait their turn.
     await exec("SELECT id FROM events WHERE id = ? FOR UPDATE", [eventId], run);
@@ -442,17 +503,45 @@ export function createReservation(
       if (input.seats > event.seats_left) status = "waitlist";
     }
 
+    const guests = input.guests?.length ? input.guests : null;
+    const seats = guests ? guests.length : input.seats;
+    const total = guests ? guests.reduce((n, g) => n + g.options.reduce((m, o) => m + o.price, 0), 0) : null;
+
+    // A free-seat reward pays for the booker's own place: her picks, or one seat.
+    let discount = 0;
+    const free = input.useFreeSeat && input.user_id && status !== "waitlist" ? await freeSeatReady(input.user_id, run) : null;
+    if (free) discount = guests ? guests[0].options.reduce((n, o) => n + o.price, 0) : event.price;
+
     const code = await newCode(run);
     const row = await get<{ id: number }>(
-      `INSERT INTO reservations (code, event_id, name, phone, instagram, email, seats, status, payment, source, message, admin_notes)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+      `INSERT INTO reservations (code, event_id, user_id, name, phone, instagram, email, seats, status, payment, source, message, admin_notes, total, discount)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
       [
-        code, eventId, input.name, input.phone, input.instagram, input.email, input.seats, status,
-        input.payment, input.source, input.message, input.admin_notes,
+        code, eventId, input.user_id ?? null, input.name, input.phone, input.instagram, input.email, seats, status,
+        input.payment, input.source, input.message, input.admin_notes, total, discount,
       ],
       run,
     );
-    return { id: row!.id, code, status };
+    const id = row!.id;
+    if (guests) {
+      let position = 0;
+      for (const g of guests) {
+        const guest = await get<{ id: number }>(
+          "INSERT INTO reservation_guests (reservation_id, name, position) VALUES (?, ?, ?) RETURNING id",
+          [id, g.name, position++],
+          run,
+        );
+        for (const o of g.options) {
+          await exec(
+            "INSERT INTO reservation_guest_options (guest_id, option_id, name, price) VALUES (?, ?, ?, ?)",
+            [guest!.id, o.id, o.name, o.price],
+            run,
+          );
+        }
+      }
+    }
+    if (free && input.user_id) await useFreeSeat(input.user_id, free, id, run);
+    return { id, code, status, total, discount };
   });
 }
 
@@ -462,10 +551,13 @@ export async function updateReservation(id: number, patch: Partial<ReservationIn
   const next = { ...current, ...patch };
   await exec(
     `UPDATE reservations SET event_id=?, name=?, phone=?, instagram=?, email=?, seats=?, status=?, payment=?, source=?,
-      message=?, admin_notes=?, updated_at=to_char(now() at time zone 'utc', 'YYYY-MM-DD HH24:MI:SS') WHERE id=?`,
+      message=?, admin_notes=?,
+      -- "Came" is what earns a loyalty circle: keep the check-in time in step with it.
+      checked_in_at = CASE WHEN ? = 'attended' THEN COALESCE(checked_in_at, to_char(now() at time zone 'utc', 'YYYY-MM-DD HH24:MI:SS')) ELSE NULL END,
+      updated_at=to_char(now() at time zone 'utc', 'YYYY-MM-DD HH24:MI:SS') WHERE id=?`,
     [
       next.event_id, next.name, next.phone, next.instagram, next.email, next.seats, next.status, next.payment, next.source,
-      next.message, next.admin_notes, id,
+      next.message, next.admin_notes, next.status, id,
     ],
   );
 }
@@ -554,7 +646,7 @@ export function guestMessage(r: Reservation, e: EventRow, s: Settings): string {
     e.location_name ? `📍 ${e.location_name}${e.location_address ? ` — ${e.location_address}` : e.location_area ? ` (${e.location_area})` : ""}` : "",
     e.location_maps_url ?? "",
   ].filter(Boolean);
-  const total = `💸 ${r.seats * e.price} DH${r.seats > 1 ? ` (${r.seats} seats)` : ""}`;
+  const total = `💸 ${amountDue(r, e.price)} DH${r.seats > 1 ? ` (${r.seats} seats)` : ""}${r.discount ? " · free seat reward applied 🎁" : ""}`;
   const sign = `See you at the table! 🌸\n— The Girlies Club (${s.handle})`;
 
   if (e.phase === "cancelled") {
@@ -595,7 +687,7 @@ export async function bookingStats() {
   const until = in30.toISOString().slice(0, 10);
   const soon = hydrate(await all(`${EVENT_SELECT} WHERE e.status IN ('open','closed') AND e.date BETWEEN ? AND ?`, [today, until]));
   const paid = (await get<{ total: number }>(
-    `SELECT COALESCE(SUM(r.seats * e.price), 0)::int AS total FROM reservations r JOIN events e ON e.id = r.event_id
+    `SELECT COALESCE(SUM(${AMOUNT_SQL}), 0)::int AS total FROM reservations r JOIN events e ON e.id = r.event_id
      WHERE r.payment = 'paid' AND substr(e.date, 1, 7) = substr(?, 1, 7)`,
     [today],
   ))!;

@@ -1,0 +1,79 @@
+---
+import { PiHeartFill, PiInstagramLogo } from "react-icons/pi";
+import type { WallPost } from "../../lib/content";
+import { instagramUrl } from "../../lib/content";
+import Pic from "../ui/Pic.astro";
+import LinkButton from "./LinkButton.astro";
+import SectionHead from "./SectionHead.astro";
+
+interface Props {
+  posts: WallPost[];
+  total: number;
+}
+
+const { posts, total } = Astro.props;
+const s = Astro.locals.settings;
+---
+
+<section id="wall" class="grain relative overflow-hidden bg-wine-900 py-24 sm:py-28 lg:py-32">
+  <div aria-hidden="true" class="pointer-events-none absolute -right-40 bottom-0 size-[36rem] rounded-full bg-wine-700/50 blur-3xl"></div>
+
+  <div class="relative mx-auto max-w-7xl px-5 sm:px-8">
+    <SectionHead
+      script="made by the girlies"
+      tone="dark"
+      lede={`Real pieces from real tables. Tag ${s.handle} on Instagram and your creation might be next on the wall.`}
+    >
+      The community <span class="italic text-wine-300">wall</span>
+    </SectionHead>
+
+    {
+      posts.length > 0 && (
+        <ul class="mt-14 columns-2 gap-4 sm:gap-5 md:columns-3 lg:columns-4">
+          {posts.map((p, i) => (
+            <li data-reveal style={`--delay:${(i % 4) * 70}ms`} class="group relative mb-4 break-inside-avoid overflow-hidden rounded-3xl bg-cream-100 sm:mb-5">
+              <Pic
+                src={p.image}
+                alt={p.alt}
+                widths={[280, 460, 640]}
+                sizes="(min-width: 1024px) 300px, (min-width: 768px) 32vw, 46vw"
+                class:list={[
+                  "w-full object-cover transition-transform duration-500 group-hover:scale-105",
+                  p.tall === 1 ? "aspect-[3/4]" : "aspect-square",
+                ]}
+              />
+              {p.featured === 1 && (
+                <span class="absolute top-3 left-3 inline-flex items-center gap-1 rounded-full bg-cream-50/95 px-2.5 py-1 text-xs font-medium text-wine-700">
+                  <PiHeartFill className="size-3.5" aria-hidden="true" /> Featured
+                </span>
+              )}
+              <a
+                href={instagramUrl(p.instagram)}
+                target="_blank"
+                rel="noopener"
+                class="absolute inset-x-2 bottom-2 flex items-center gap-2 rounded-2xl bg-wine-950/70 px-3 py-2 text-cream-100 backdrop-blur-md transition-colors hover:bg-wine-700/90"
+              >
+                <PiInstagramLogo className="size-4 shrink-0" aria-hidden="true" />
+                <span class="min-w-0 leading-tight">
+                  <b class="block truncate text-xs font-semibold sm:text-sm">@{p.instagram}</b>
+                  <span class="block truncate text-[0.7rem] text-cream-200/75">{[p.craft, p.title].filter(Boolean).join(" · ")}</span>
+                </span>
+                <span class="sr-only">(opens Instagram)</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )
+    }
+
+    <div class="mt-12 flex flex-wrap items-center justify-center gap-3" data-reveal>
+      <LinkButton href="/wall" variant="cream" arrow>
+        See the whole wall{total > posts.length ? ` (${total})` : ""}
+      </LinkButton>
+      <LinkButton href={s.instagramUrl} variant="outline-light" external>
+        <PiInstagramLogo className="size-5" aria-hidden="true" />
+        {s.handle}
+      </LinkButton>
+    </div>
+  </div>
+</section>

@@ -1,21 +1,49 @@
 ---
-import Base from "../../layouts/Base.astro";
-import Header from "../../components/Header.astro";
-import Footer from "../../components/Footer.astro";
-import Button from "../../components/ui/Button.astro";
-import Flower from "../../components/ui/Flower.astro";
+/**
+ * Reserve a seat. Sessions with types (Crochet, Painting…) let the person
+ * booking add her friends, pick one or several types for each, and see the
+ * total before sending. A member's free-seat reward comes off her own picks.
+ */
+import {
+  PiArrowLeft,
+  PiArrowRight,
+  PiCalendarPlus,
+  PiCalendarX,
+  PiCheckCircle,
+  PiEnvelopeSimple,
+  PiFlowerTulip,
+  PiGift,
+  PiInstagramLogo,
+  PiMapPin,
+  PiSparkleFill,
+  PiUser,
+  PiUserPlus,
+  PiUsersThree,
+  PiWarningCircle,
+  PiWhatsappLogo,
+  PiX,
+} from "react-icons/pi";
+import Landing from "../../layouts/Landing.astro";
+import NavBar from "../../components/landing/NavBar.astro";
+import Footer from "../../components/landing/Footer.astro";
+import AuthField from "../../components/auth/AuthField.astro";
 import Pic from "../../components/ui/Pic.astro";
-import Sticker from "../../components/ui/Sticker.astro";
-import { cleanHandle, tone } from "../../lib/content";
+import { cleanHandle } from "../../lib/content";
 import {
   BookingError,
   MAX_SEATS_ONLINE,
+  amountDue,
   createReservation,
   findReservation,
+  guestsFor,
   publicEvent,
+  type GuestLine,
   type ReservationStatus,
 } from "../../lib/bookings";
+import { freeSeatReady, loyaltyConfig } from "../../lib/loyalty";
+import { eventOptions } from "../../lib/workshops";
 import { longDay } from "../../lib/dates";
+import { get } from "../../lib/db";
 import { allow } from "../../lib/limit";
 import { price } from "../../data/site";
 
@@ -23,13 +51,40 @@ const event = await publicEvent(Number(Astro.params.id));
 if (!event) return Astro.rewrite("/404");
 
 const s = Astro.locals.settings;
-const t = tone(event.tone);
+const user = Astro.locals.user;
 const bookable = event.phase === "open" || event.phase === "full";
 const maxSeats = event.phase === "full" ? MAX_SEATS_ONLINE : Math.max(1, Math.min(MAX_SEATS_ONLINE, event.seats_left));
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+// Types inside this session (e.g. Crochet, Painting): each guest picks one or several.
+const options = await eventOptions(event);
+const hasTypes = options.length > 0;
+const minPrice = hasTypes ? Math.min(...options.map((o) => o.price)) : event.price;
+// A free-seat reward the signed-in member can use on this booking.
+const freeSeat = user ? await freeSeatReady(user.id) : null;
+// A member who already holds a seat (or a wait-list place) on this session.
+const existing = user
+  ? await get<{ code: string; status: string }>(
+      `SELECT code, status FROM reservations
+       WHERE user_id = ? AND event_id = ? AND status IN ('pending','confirmed','waitlist')
+       ORDER BY id DESC`,
+      [user.id, event.id],
+    )
+  : undefined;
+
 let error = "";
-let values = { name: "", phone: "", instagram: "", email: "", seats: "1", message: "" };
+let values = {
+  name: user?.name ?? "",
+  phone: user?.phone ?? "",
+  instagram: "",
+  email: user?.email ?? "",
+  seats: "1",
+  message: "",
+};
+/** Everyone on the booking: [0] is the person booking, then her friends. */
+let guestValues: { name: string; opts: number[] }[] = [{ name: "", opts: options.length === 1 ? [options[0].id] : [] }];
+let useFree = Boolean(freeSeat);
 
 if (Astro.request.method === "POST" && bookable) {
   const form = await Astro.request.formData();
@@ -41,8 +96,31 @@ if (Astro.request.method === "POST" && bookable) {
     seats: String(form.get("seats") ?? "1"),
     message: String(form.get("message") ?? "").trim().slice(0, 500),
   };
-  const seats = Math.min(MAX_SEATS_ONLINE, Math.max(1, Number.parseInt(values.seats, 10) || 1));
+  let seats = Math.min(MAX_SEATS_ONLINE, Math.max(1, Number.parseInt(values.seats, 10) || 1));
   const digits = values.phone.replace(/\D/g, "");
+  useFree = Boolean(freeSeat) && form.get("use_free") === "on";
+
+  // Guests: inputs g<n>_name and g<n>_opt (one value per type she picked).
+  let guests: GuestLine[] | undefined;
+  let guestError = "";
+  if (hasTypes) {
+    const indexes = [...new Set([0, ...[...form.keys()].map((k) => k.match(/^g(\d{1,2})_/)?.[1]).filter(Boolean).map(Number)])].sort((a, b) => a - b);
+    guestValues = indexes.slice(0, MAX_SEATS_ONLINE).map((i) => ({
+      name: i === 0 ? values.name : String(form.get(`g${i}_name`) ?? "").trim().slice(0, 80),
+      opts: form.getAll(`g${i}_opt`).map(Number).filter((id) => options.some((o) => o.id === id)),
+    }));
+    // A friend row left completely empty is just ignored.
+    guestValues = guestValues.filter((g, i) => i === 0 || g.name || g.opts.length);
+    const missingName = guestValues.findIndex((g, i) => i > 0 && g.name.length < 2);
+    const missingType = guestValues.findIndex((g) => g.opts.length === 0);
+    if (missingName > 0) guestError = `Add a name for friend ${missingName}.`;
+    else if (missingType >= 0) guestError = missingType === 0 ? "Pick at least one type for yourself." : `Pick at least one type for ${guestValues[missingType].name}.`;
+    guests = guestValues.map((g) => ({
+      name: g.name,
+      options: options.filter((o) => g.opts.includes(o.id)).map((o) => ({ id: o.id, name: o.name, price: o.price })),
+    }));
+    seats = guests.length;
+  }
 
   if (String(form.get("website") ?? "") !== "") {
     // Honeypot filled: a bot. Look successful, store nothing.
@@ -51,15 +129,20 @@ if (Astro.request.method === "POST" && bookable) {
     error = "That's a lot of requests in a row — please wait a few minutes, or DM us on Instagram.";
   } else if (values.name.length < 2) {
     error = "Please tell us your name.";
+  } else if (existing) {
+    error = "You already have a reservation for this session — you'll find it in your bookings.";
   } else if (digits.length < 9 || digits.length > 15) {
     error = "Please add a phone number we can reach on WhatsApp, e.g. 06 12 34 56 78.";
   } else if (values.email && !EMAIL.test(values.email)) {
     error = "That email doesn't look right — or leave it empty.";
+  } else if (guestError) {
+    error = guestError;
   } else {
     try {
       const { code } = await createReservation(
         event.id,
         {
+          user_id: user?.id ?? null,
           name: values.name,
           phone: values.phone,
           instagram: cleanHandle(values.instagram),
@@ -70,9 +153,12 @@ if (Astro.request.method === "POST" && bookable) {
           source: "website",
           message: values.message,
           admin_notes: "",
+          guests,
+          useFreeSeat: useFree,
         },
         { online: true },
       );
+
       return Astro.redirect(`/reserve/${event.id}?ok=${code}`, 303);
     } catch (e) {
       if (!(e instanceof BookingError)) throw e;
@@ -83,7 +169,10 @@ if (Astro.request.method === "POST" && bookable) {
 
 // After a successful request: look the code up so we can say "pending" vs "wait list".
 const okParam = Astro.url.searchParams.get("ok");
-const done = okParam ? (await findReservation(event.id, okParam) ?? { status: "pending" as ReservationStatus, code: "", seats: 1 }) : null;
+const found = okParam ? await findReservation(event.id, okParam) : undefined;
+const done = okParam ? (found ?? { status: "pending" as ReservationStatus, code: "", seats: 1, total: null, discount: 0 }) : null;
+const doneGuests = found ? ((await guestsFor([found.id])).get(found.id) ?? []) : [];
+const doneTotal = done && found ? amountDue(found, event.price) : null;
 
 if (error) Astro.response.status = 400;
 const statusLine =
@@ -94,562 +183,510 @@ const statusLine =
       : event.phase === "cancelled"
         ? "This session has been cancelled."
         : "Bookings for this session are closed.";
+const loyalty = await loyaltyConfig();
+const optionTotal = (ids: number[]) => options.filter((o) => ids.includes(o.id)).reduce((n, o) => n + o.price, 0);
+const startTotal = Math.max(
+  0,
+  (hasTypes ? guestValues.reduce((n, g) => n + optionTotal(g.opts), 0) : (Number(values.seats) || 1) * event.price) -
+    (useFree ? (hasTypes ? optionTotal(guestValues[0].opts) : event.price) : 0),
+);
+const field =
+  "h-13 w-full rounded-2xl border-[1.5px] border-wine-600/15 bg-cream-50 px-4 text-base text-wine-950 placeholder:text-wine-950/35 transition-[border-color,box-shadow] focus:border-wine-600 focus:shadow-[0_0_0_4px] focus:shadow-wine-600/12 focus:outline-none";
+const primary =
+  "group inline-flex h-13 items-center justify-center gap-2 rounded-full bg-wine-600 px-7 font-medium text-cream-100 shadow-[0_14px_30px_-14px] shadow-wine-700 transition-[background-color,transform] hover:bg-wine-700 active:scale-[0.98]";
+const ghost =
+  "inline-flex h-13 items-center justify-center gap-2 rounded-full border-2 border-wine-600/70 px-6 font-medium text-wine-700 transition-colors hover:bg-wine-600 hover:text-cream-100";
+const pick =
+  "inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-wine-600/20 bg-white px-4 py-2 text-sm font-medium text-wine-900 transition-colors hover:border-wine-600/50 peer-checked:border-wine-600 peer-checked:bg-wine-600 peer-checked:text-cream-100 peer-checked:before:content-['✓'] peer-focus-visible:ring-4 peer-focus-visible:ring-wine-600/20";
+const whenLine = `${longDay(event.date)} · ${event.start_time}–${event.end_time}`;
 ---
 
-<Base
+<Landing
   title={`Reserve · ${event.name} — The Girlies Club`}
   description={`Reserve your seat at ${event.name}, ${longDay(event.date)} in Casablanca. ${event.blurb}`}
 >
-  <Header />
+  <NavBar />
 
-  <main id="main" class="reserve">
-    <div class="shell reserve__grid">
-      <a class="reserve__back" href={`/calendar#event-${event.id}`}>← Back to the calendar</a>
+  <main id="main" class="relative overflow-hidden bg-cream-100 pt-10 pb-20 sm:pt-14 sm:pb-28">
+    <div aria-hidden="true" class="pointer-events-none absolute inset-0">
+      <div class="absolute -top-40 -right-32 size-[30rem] rounded-full bg-wine-200/50 blur-3xl"></div>
+      <div class="absolute bottom-0 -left-40 size-[26rem] rounded-full bg-cream-300/50 blur-3xl"></div>
+      <PiSparkleFill className="absolute top-20 left-[6%] hidden size-6 text-wine-400 md:block" />
+      <PiFlowerTulip className="absolute right-[4%] bottom-10 hidden size-24 rotate-12 text-wine-200 md:block" />
+    </div>
 
-      <!-- The session -->
-      <article class="event" style={`--accent:${t.accent}; --soft:${t.soft}`}>
-        <div class="event__media">
-          {
-            event.image ? (
-              <Pic src={event.image} alt={event.alt} widths={[420, 720]} sizes="(min-width: 960px) 40vw, 92vw" loading="eager" />
-            ) : (
-              <div class="event__art" aria-hidden="true">
-                <Flower name="tulip" size={84} rotate={-8} float={0} />
-              </div>
-            )
-          }
-          <span class="event__craft" lang="fr">{event.craft}</span>
-        </div>
+    <div class="relative mx-auto max-w-6xl px-5 sm:px-8">
+      <a href={`/calendar#event-${event.id}`} class="inline-flex items-center gap-2 text-sm font-medium text-wine-700 hover:text-wine-500">
+        <PiArrowLeft className="size-4" aria-hidden="true" /> Back to the calendar
+      </a>
 
-        <div class="event__body">
-          <p class="event__when">{longDay(event.date)} · {event.start_time} – {event.end_time}</p>
-          <h1 class="event__name">{event.name}</h1>
-          {event.blurb && <p class="event__blurb">{event.blurb}</p>}
-
-          <dl class="event__facts">
-            <div>
-              <dt>Price</dt>
-              <dd>{price(event.price)} <small>/ seat</small></dd>
-            </div>
-            <div>
-              <dt>Level</dt>
-              <dd>{event.level}</dd>
-            </div>
+      <div class="mt-6 grid items-start gap-8 lg:grid-cols-[1fr_1.1fr] lg:gap-10">
+        <!-- the session -->
+        <article class="overflow-hidden rounded-[2rem] bg-cream-50 shadow-[0_40px_80px_-50px] shadow-wine-900/60 ring-1 ring-wine-600/10 lg:sticky lg:top-28">
+          <div class="relative aspect-[16/10] bg-wine-100">
             {
-              event.location && (
-                <div>
-                  <dt>Where</dt>
-                  <dd>{event.location}</dd>
+              event.image ? (
+                <Pic src={event.image} alt={event.alt} widths={[420, 720]} sizes="(min-width: 1024px) 40vw, 92vw" loading="eager" class="absolute inset-0 size-full object-cover" />
+              ) : (
+                <div class="absolute inset-0 grid place-items-center" aria-hidden="true">
+                  <PiFlowerTulip className="size-20 text-wine-300" />
                 </div>
               )
             }
-          </dl>
+            <span class="absolute bottom-4 left-4 rounded-full bg-wine-600 px-3 py-1 text-xs font-semibold tracking-widest text-cream-100 uppercase" lang="fr">
+              {event.craft}
+            </span>
+          </div>
 
-          <p class:list={["event__seats", { "is-low": event.phase !== "open" || event.seats_left <= 4 }]}>{statusLine}</p>
-        </div>
-      </article>
-
-      <!-- The form / the result -->
-      <section class="panel" aria-labelledby="form-title">
-        <span class="panel__sticker" aria-hidden="true">
-          <Sticker lines={["Save", "my", "seat"]} fill="var(--lime)" ink="var(--ink)" rotate={10} />
-        </span>
-
-        {
-          done ? (
-            <div class="done" role="status">
-              <span class="done__icon" aria-hidden="true">{done.status === "waitlist" ? "💌" : "🌸"}</span>
-              <h2 id="form-title" class="display display--md">
-                {done.status === "waitlist" ? "You're on the wait list" : "Request sent!"}
-              </h2>
-              <p>
-                {done.status === "waitlist"
-                  ? "There weren't enough seats left, so we've saved your place in line. If a seat opens up, we'll message you first."
-                  : "Your seat is held while we confirm. We'll message you on WhatsApp or Instagram with the address and the details."}
-              </p>
-              {done.code && (
-                <p class="done__code">
-                  Your reference <b>{done.code}</b>
-                </p>
-              )}
-              <div class="done__actions">
-                {done.status !== "waitlist" && (
-                  <Button href={`/calendar/${event.id}.ics`} variant="solid" arrow>
-                    Add to my calendar
-                  </Button>
-                )}
-                <Button href="/calendar" variant="outline">
-                  See other dates
-                </Button>
-              </div>
+          <div class="space-y-5 p-6 sm:p-8">
+            <div>
+              <p class="text-xs font-semibold tracking-widest text-wine-500 uppercase">{whenLine}</p>
+              <h1 class="font-display mt-2 text-4xl leading-tight font-bold text-wine-700 sm:text-5xl">{event.name}</h1>
+              {event.blurb && <p class="mt-3 leading-relaxed text-wine-950/70">{event.blurb}</p>}
             </div>
-          ) : bookable ? (
-            <form method="post" class="form" novalidate={false}>
-              <h2 id="form-title" class="display display--md">
-                {event.phase === "full" ? (
-                  <>
-                    Join the <span class="tint-heat">wait list</span>
-                  </>
-                ) : (
-                  <>
-                    Reserve your <span class="tint-heat">seat</span>
-                  </>
-                )}
-              </h2>
 
-              {error && (
-                <p class="form__error" role="alert">
-                  {error}
+            <dl class="flex flex-wrap gap-2 text-sm">
+              <div class="rounded-2xl bg-wine-50 px-4 py-2">
+                <dt class="text-[0.68rem] font-semibold tracking-widest text-wine-950/45 uppercase">Price</dt>
+                <dd class="font-medium text-wine-900">
+                  {hasTypes && options.length > 1 ? "from " : ""}
+                  {price(minPrice)} <span class="text-wine-950/45">/ person</span>
+                </dd>
+              </div>
+              <div class="rounded-2xl bg-wine-50 px-4 py-2">
+                <dt class="text-[0.68rem] font-semibold tracking-widest text-wine-950/45 uppercase">Level</dt>
+                <dd class="font-medium text-wine-900">{event.level}</dd>
+              </div>
+              {
+                event.location && (
+                  <div class="rounded-2xl bg-wine-50 px-4 py-2">
+                    <dt class="text-[0.68rem] font-semibold tracking-widest text-wine-950/45 uppercase">Where</dt>
+                    <dd class="flex items-center gap-1 font-medium text-wine-900">
+                      <PiMapPin className="size-4 text-wine-500" aria-hidden="true" />
+                      {event.location}
+                    </dd>
+                  </div>
+                )
+              }
+            </dl>
+
+            {
+              hasTypes && (
+                <div class="rounded-2xl border border-wine-600/10 p-4">
+                  <p class="text-sm font-semibold text-wine-900">Choose what you make</p>
+                  <p class="text-xs text-wine-950/55">One type or several: each is priced on its own.</p>
+                  <ul class="mt-3 space-y-1.5 text-sm">
+                    {options.map((o) => (
+                      <li class="flex items-center justify-between gap-4">
+                        <span class="text-wine-950/80">{o.name}</span>
+                        <b class="font-semibold text-wine-700 tabular-nums">{price(o.price)}</b>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )
+            }
+
+            <p
+              class:list={[
+                "inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm font-medium",
+                event.phase === "open" && event.seats_left > 4 ? "bg-cream-200 text-wine-900" : "bg-wine-600 text-cream-100",
+              ]}
+            >
+              <PiUsersThree className="size-4" aria-hidden="true" />
+              {statusLine}
+            </p>
+          </div>
+        </article>
+
+        <!-- the form / the result -->
+        <section class="rounded-[2rem] bg-cream-50 p-6 shadow-[0_40px_80px_-50px] shadow-wine-900/60 ring-1 ring-wine-600/10 sm:p-9" aria-labelledby="form-title">
+          {
+            done ? (
+              <div class="text-center" role="status">
+                <span class="mx-auto grid size-16 place-items-center rounded-full bg-wine-100 text-wine-600">
+                  {done.status === "waitlist" ? <PiEnvelopeSimple className="size-8" aria-hidden="true" /> : <PiCheckCircle className="size-8" aria-hidden="true" />}
+                </span>
+                <p class="font-script mt-5 text-2xl text-wine-500">{done.status === "waitlist" ? "you're in line" : "see you there"}</p>
+                <h2 id="form-title" class="font-display text-4xl font-bold text-wine-700">
+                  {done.status === "waitlist" ? "You're on the wait list" : "Request sent!"}
+                </h2>
+                <p class="mx-auto mt-3 max-w-md leading-relaxed text-wine-950/65">
+                  {done.status === "waitlist"
+                    ? "There weren't enough seats left, so we've saved your place in line. If a seat opens up, we'll message you first."
+                    : "Your seats are held while we confirm. We'll message you on WhatsApp with the address and the details."}
                 </p>
-              )}
 
-              <label>
-                Your name
-                <input name="name" required minlength="2" maxlength="80" autocomplete="name" value={values.name} />
-              </label>
+                {done.code && (
+                  <p class="mt-6 inline-flex items-center gap-3 rounded-2xl border-[1.5px] border-dashed border-wine-600 bg-wine-50 px-5 py-3 text-sm text-wine-900">
+                    Your reference <b class="text-lg tracking-[0.12em] text-wine-700">{done.code}</b>
+                  </p>
+                )}
 
-              <label>
-                WhatsApp number <small>We confirm here</small>
-                <input
-                  name="phone"
+                {(doneGuests.length > 0 || doneTotal !== null) && (
+                  <div class="mx-auto mt-6 max-w-md overflow-hidden rounded-2xl bg-cream-100 text-left ring-1 ring-wine-600/10">
+                    {doneGuests.length > 0 && (
+                      <ul class="divide-y divide-wine-600/10">
+                        {doneGuests.map((g) => (
+                          <li class="flex items-start justify-between gap-4 px-4 py-3 text-sm">
+                            <span>
+                              <b class="font-semibold text-wine-900">{g.name}</b>
+                              <span class="block text-wine-950/60">{g.options.map((o) => o.name).join(" + ")}</span>
+                            </span>
+                            <span class="font-medium text-wine-800 tabular-nums">{price(g.subtotal)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {doneTotal !== null && (
+                      <p class="flex items-baseline justify-between gap-4 bg-wine-900 px-4 py-3 text-cream-100">
+                        <span class="text-sm">
+                          Total to pay
+                          {found?.discount ? <span class="block text-xs text-cream-100/70">Free seat reward applied</span> : null}
+                        </span>
+                        <b class="text-xl tabular-nums">{price(doneTotal)}</b>
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                <div class="mt-8 flex flex-wrap justify-center gap-3">
+                  {done.status !== "waitlist" && (
+                    <a href={`/calendar/${event.id}.ics`} class={primary}>
+                      <PiCalendarPlus className="size-5" aria-hidden="true" /> Add to my calendar
+                    </a>
+                  )}
+                  {user ? (
+                    <a href="/dashboard/bookings" class={ghost}>
+                      My bookings
+                    </a>
+                  ) : (
+                    <a href="/calendar" class={ghost}>
+                      See other dates
+                    </a>
+                  )}
+                </div>
+                <p class="mt-6 text-sm text-wine-950/55">
+                  {user ? (
+                    loyalty.counts === "booking" ? (
+                      "Your booking fills a loyalty circle as soon as we confirm it."
+                    ) : (
+                      "Show your booking QR code at the door and a loyalty circle fills."
+                    )
+                  ) : (
+                    <>
+                      <a class="font-medium text-wine-700 underline-offset-2 hover:underline" href={`/register?next=${encodeURIComponent("/dashboard/bookings")}`}>
+                        Create an account
+                      </a>{" "}
+                      to follow your bookings and fill loyalty circles.
+                    </>
+                  )}
+                </p>
+              </div>
+            ) : existing ? (
+              <div class="text-center" role="status">
+                <span class="mx-auto grid size-16 place-items-center rounded-full bg-wine-100 text-wine-600">
+                  <PiCheckCircle className="size-8" aria-hidden="true" />
+                </span>
+                <h2 id="form-title" class="font-display mt-5 text-4xl font-bold text-wine-700">
+                  {existing.status === "waitlist" ? "You're on the wait list" : "You're already in"}
+                </h2>
+                <p class="mx-auto mt-3 max-w-md text-wine-950/65">
+                  {existing.status === "waitlist"
+                    ? "We'll message you first if a seat opens up."
+                    : existing.status === "confirmed"
+                      ? "Your seat is confirmed. See you there!"
+                      : "Your request is with us and your seat is held while we confirm."}
+                </p>
+                <p class="mt-6 inline-flex items-center gap-3 rounded-2xl border-[1.5px] border-dashed border-wine-600 bg-wine-50 px-5 py-3 text-sm text-wine-900">
+                  Your reference <b class="text-lg tracking-[0.12em] text-wine-700">{existing.code}</b>
+                </p>
+                <div class="mt-8 flex flex-wrap justify-center gap-3">
+                  <a href="/dashboard/bookings" class={primary}>
+                    My bookings <PiArrowRight className="size-5" aria-hidden="true" />
+                  </a>
+                  <a href="/calendar" class={ghost}>
+                    See other dates
+                  </a>
+                </div>
+              </div>
+            ) : bookable ? (
+              <form method="post" class="space-y-5" data-booking-form>
+                <header>
+                  <p class="font-script text-2xl text-wine-500">{event.phase === "full" ? "it's full, but…" : "save my seat"}</p>
+                  <h2 id="form-title" class="font-display text-4xl leading-tight font-bold text-wine-700 sm:text-5xl">
+                    {event.phase === "full" ? (
+                      <>
+                        Join the <span class="italic text-wine-500">wait list</span>
+                      </>
+                    ) : (
+                      <>
+                        Reserve your <span class="italic text-wine-500">seat</span>
+                      </>
+                    )}
+                  </h2>
+                  {!user && (
+                    <p class="mt-2 text-sm text-wine-950/60">
+                      Already a member?{" "}
+                      <a class="font-medium text-wine-700 hover:underline" href={`/login?next=${encodeURIComponent(`/reserve/${event.id}`)}`}>
+                        Log in
+                      </a>{" "}
+                      and we fill this in for you.
+                    </p>
+                  )}
+                </header>
+
+                {error && (
+                  <div class="flex items-start gap-3 rounded-2xl border border-wine-300 bg-wine-50 px-4 py-3.5 text-sm font-medium text-wine-800" role="alert">
+                    <PiWarningCircle className="mt-0.5 size-5 shrink-0 text-wine-600" aria-hidden="true" />
+                    <p>{error}</p>
+                  </div>
+                )}
+
+                <AuthField id="name" label="Your name" Icon={PiUser} required minlength="2" maxlength="80" autocomplete="name" value={values.name} />
+                <AuthField
+                  id="phone"
+                  label="WhatsApp number"
+                  Icon={PiWhatsappLogo}
                   type="tel"
                   inputmode="tel"
                   required
                   autocomplete="tel"
                   placeholder="06 12 34 56 78"
+                  hint="We confirm your seat here."
                   value={values.phone}
                 />
-              </label>
+                <div class:list={["grid gap-5", !hasTypes && "sm:grid-cols-[1.4fr_1fr]"]}>
+                  <AuthField id="instagram" label="Instagram (optional)" Icon={PiInstagramLogo} prefix="@" maxlength="60" autocomplete="off" autocapitalize="none" value={values.instagram} />
+                  {!hasTypes && (
+                    <div class="space-y-1.5">
+                      <label for="seats" class="block text-sm font-medium text-wine-900">
+                        Seats
+                      </label>
+                      <select id="seats" name="seats" class={field} data-seats>
+                        {Array.from({ length: maxSeats }, (_, i) => i + 1).map((n) => (
+                          <option value={n} selected={String(n) === values.seats}>
+                            {n} {n === 1 ? "seat" : "seats"} · {price(n * event.price)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
 
-              <div class="form__row">
-                <label>
-                  Instagram <small>Optional</small>
-                  <span class="ig">
-                    <span aria-hidden="true">@</span>
-                    <input name="instagram" maxlength="60" autocomplete="off" autocapitalize="none" value={values.instagram} />
-                  </span>
-                </label>
-                <label>
-                  Seats
-                  <select name="seats">
-                    {Array.from({ length: maxSeats }, (_, i) => i + 1).map((n) => (
-                      <option value={n} selected={String(n) === values.seats}>
-                        {n} {n === 1 ? "seat" : "seats"} · {price(n * event.price)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                {hasTypes && (
+                  <fieldset class="min-w-0 space-y-3" data-party data-max={maxSeats}>
+                    <legend class="mb-1 text-sm font-medium text-wine-900">Who's coming, and what does each of you make?</legend>
+                    <ol class="space-y-3" data-party-list>
+                      {guestValues.map((g, i) => (
+                        <li class="space-y-3 rounded-2xl bg-cream-100 p-4 ring-1 ring-wine-600/10" data-guest data-index={i}>
+                          <div class="flex items-center gap-3">
+                            {i === 0 ? (
+                              <p class="flex-1 font-semibold text-wine-900">
+                                You <span class="font-normal text-wine-950/45">(the name above)</span>
+                              </p>
+                            ) : (
+                              <label class="flex-1">
+                                <span class="sr-only">Friend's name</span>
+                                <input name={`g${i}_name`} value={g.name} maxlength="80" placeholder="Her name" required class={`${field} h-11 bg-white`} />
+                              </label>
+                            )}
+                            <span class="font-semibold text-wine-700 tabular-nums" data-sub>
+                              {price(optionTotal(g.opts))}
+                            </span>
+                            {i > 0 && (
+                              <button type="button" class="grid size-9 place-items-center rounded-full text-wine-950/50 transition-colors hover:bg-wine-100 hover:text-wine-700" data-remove-guest aria-label="Remove this friend">
+                                <PiX className="size-4" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                          <div class="flex flex-wrap gap-2" role="group" aria-label={i === 0 ? "Your types" : "Her types"}>
+                            {options.map((o) => (
+                              <label class="cursor-pointer">
+                                <input type="checkbox" name={`g${i}_opt`} value={o.id} data-price={o.price} checked={g.opts.includes(o.id)} class="peer sr-only" />
+                                <span class={pick}>
+                                  {o.name} <small class="opacity-70">{price(o.price)}</small>
+                                </span>
+                              </label>
+                            ))}
+                          </div>
+                        </li>
+                      ))}
+                    </ol>
+
+                    <template data-guest-template>
+                      <li class="space-y-3 rounded-2xl bg-cream-100 p-4 ring-1 ring-wine-600/10" data-guest>
+                        <div class="flex items-center gap-3">
+                          <label class="flex-1">
+                            <span class="sr-only">Friend's name</span>
+                            <input data-name="name" maxlength="80" placeholder="Her name" required class={`${field} h-11 bg-white`} />
+                          </label>
+                          <span class="font-semibold text-wine-700 tabular-nums" data-sub>
+                            {price(options.length === 1 ? options[0].price : 0)}
+                          </span>
+                          <button type="button" class="grid size-9 place-items-center rounded-full text-wine-950/50 transition-colors hover:bg-wine-100 hover:text-wine-700" data-remove-guest aria-label="Remove this friend">
+                            <PiX className="size-4" aria-hidden="true" />
+                          </button>
+                        </div>
+                        <div class="flex flex-wrap gap-2" role="group" aria-label="Her types">
+                          {options.map((o) => (
+                            <label class="cursor-pointer">
+                              <input type="checkbox" data-name="opt" value={o.id} data-price={o.price} checked={options.length === 1} class="peer sr-only" />
+                              <span class={pick}>
+                                {o.name} <small class="opacity-70">{price(o.price)}</small>
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </li>
+                    </template>
+
+                    <button
+                      type="button"
+                      class="inline-flex h-11 items-center gap-2 rounded-full border-[1.5px] border-dashed border-wine-600 px-5 text-sm font-medium text-wine-700 transition-colors hover:bg-wine-50"
+                      data-add-guest
+                      hidden={guestValues.length >= maxSeats}
+                    >
+                      <PiUserPlus className="size-4" aria-hidden="true" /> Add a friend
+                    </button>
+                  </fieldset>
+                )}
+
+                {freeSeat && (
+                  <label class="flex cursor-pointer items-start gap-3 rounded-2xl border-[1.5px] border-dashed border-wine-600 bg-wine-50 p-4">
+                    <input type="checkbox" name="use_free" checked={useFree} data-use-free class="mt-1 size-4 accent-wine-600" />
+                    <span>
+                      <b class="flex items-center gap-1.5 font-semibold text-wine-800">
+                        <PiGift className="size-4" aria-hidden="true" /> Use my reward: {freeSeat.title}
+                      </b>
+                      <span class="block text-sm text-wine-950/60">
+                        {hasTypes ? "Your own picks are free." : "One seat is free."} You earned it with your circles.
+                      </span>
+                    </span>
+                  </label>
+                )}
+
+                <div class="flex items-baseline justify-between gap-4 rounded-2xl bg-wine-900 px-5 py-4 text-cream-100" data-total-box data-seat-price={event.price} data-has-types={hasTypes ? "1" : "0"}>
+                  <span class="text-sm">Total to pay</span>
+                  <b class="font-display text-3xl font-bold tabular-nums" data-total>
+                    {price(startTotal)}
+                  </b>
+                </div>
+
+                <AuthField id="email" label="Email (optional)" Icon={PiEnvelopeSimple} type="email" autocomplete="email" maxlength="254" value={values.email} />
+
+                <div class="space-y-1.5">
+                  <label for="message" class="block text-sm font-medium text-wine-900">
+                    Anything we should know? <span class="font-normal text-wine-950/45">(optional)</span>
+                  </label>
+                  <textarea id="message" name="message" maxlength="500" rows="3" placeholder="A birthday, an allergy, a question…" class={`${field} h-auto py-3`}>{values.message}</textarea>
+                </div>
+
+                <input class="sr-only" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" />
+
+                <button type="submit" class={`${primary} w-full`}>
+                  <span>{event.phase === "full" ? "Join the wait list" : "Send my request"}</span>
+                  <PiArrowRight className="size-5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                </button>
+
+                <p class="rounded-2xl bg-cream-100 px-4 py-3 text-sm text-wine-950/70">{s.booking_note}</p>
+                <p class="text-center text-sm text-wine-950/55">
+                  Prefer to message?{" "}
+                  <a class="font-medium text-wine-700 hover:underline" href={s.dmUrl} target="_blank" rel="noopener">
+                    DM {s.handle}
+                  </a>
+                </p>
+              </form>
+            ) : (
+              <div class="text-center">
+                <span class="mx-auto grid size-16 place-items-center rounded-full bg-wine-100 text-wine-600">
+                  <PiCalendarX className="size-8" aria-hidden="true" />
+                </span>
+                <h2 id="form-title" class="font-display mt-5 text-4xl font-bold text-wine-700">
+                  {event.phase === "cancelled" ? "This one's cancelled" : "Bookings are closed"}
+                </h2>
+                <p class="mx-auto mt-3 max-w-md text-wine-950/65">
+                  {event.phase === "cancelled"
+                    ? "Sorry! If you had a seat we'll be in touch. Have a look at the other dates."
+                    : "This session isn't taking new reservations. Have a look at the other dates."}
+                </p>
+                <a href="/calendar" class={`${primary} mt-8`}>
+                  See other dates <PiArrowRight className="size-5" aria-hidden="true" />
+                </a>
               </div>
-
-              <label>
-                Email <small>Optional</small>
-                <input name="email" type="email" autocomplete="email" maxlength="254" value={values.email} />
-              </label>
-
-              <label>
-                Anything we should know? <small>Optional — coming with a friend, a birthday…</small>
-                <textarea name="message" maxlength="500" rows="3">{values.message}</textarea>
-              </label>
-
-              <input class="sr-only" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" />
-
-              <button class="form__submit" type="submit">
-                {event.phase === "full" ? "Join the wait list" : "Send my request"}
-              </button>
-
-              <p class="form__note">{s.booking_note}</p>
-              <p class="form__alt">
-                Prefer to message? <a href={s.dmUrl} target="_blank" rel="noopener">DM {s.handle}</a>
-              </p>
-            </form>
-          ) : (
-            <div class="done">
-              <span class="done__icon" aria-hidden="true">🗓️</span>
-              <h2 id="form-title" class="display display--md">
-                {event.phase === "cancelled" ? "This one's cancelled" : "Bookings are closed"}
-              </h2>
-              <p>
-                {event.phase === "cancelled"
-                  ? "Sorry! If you had a seat we'll be in touch. Have a look at the other dates."
-                  : "This session isn't taking new reservations. Have a look at the other dates."}
-              </p>
-              <div class="done__actions">
-                <Button href="/calendar" variant="solid" arrow>
-                  See other dates
-                </Button>
-              </div>
-            </div>
-          )
-        }
-      </section>
+            )
+          }
+        </section>
+      </div>
     </div>
   </main>
 
   <Footer />
-</Base>
+</Landing>
 
-<style>
-  .reserve {
-    padding-block: clamp(2rem, 5vw, 3.5rem) var(--section-y);
-    background: var(--page-wash);
-  }
+<script>
+  // The party builder: add friends, pick types, see the total change as you go.
+  const party = document.querySelector<HTMLElement>("[data-party]");
+  const box = document.querySelector<HTMLElement>("[data-total-box]");
+  const totalEl = document.querySelector<HTMLElement>("[data-total]");
+  const fmt = (n: number) => `${n} DH`;
 
-  .reserve__grid {
-    display: grid;
-    gap: clamp(1.5rem, 4vw, 2.5rem);
-    align-items: start;
-  }
+  const subtotal = (guest: Element) =>
+    [...guest.querySelectorAll<HTMLInputElement>("input[type=checkbox]:checked")].reduce((n, i) => n + Number(i.dataset.price || 0), 0);
 
-  .reserve__back {
-    font-size: var(--step--1);
-    font-weight: 500;
-    color: var(--burgundy);
-  }
-
-  /* --- the session -------------------------------------------------------- */
-
-  .event {
-    overflow: hidden;
-    border: var(--edge);
-    border-radius: var(--r-xl);
-    background: var(--paper);
-    box-shadow: var(--float);
-  }
-
-  .event__media {
-    position: relative;
-    aspect-ratio: 16 / 10;
-    border-bottom: var(--edge);
-    background: var(--soft);
-  }
-
-  .event__media > :global(img) {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-
-  .event__art {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    background:
-      radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--accent) 25%, transparent) 1px, transparent 0) 0 0 / 14px 14px,
-      var(--soft);
-  }
-
-  .event__craft {
-    position: absolute;
-    right: 0.9rem;
-    bottom: 0.9rem;
-    padding: 0.32rem 0.75rem;
-    border-radius: var(--r-pill);
-    background: rgba(10, 10, 10, 0.82);
-    color: var(--paper);
-    font-size: 0.72rem;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-
-  .event__body {
-    display: grid;
-    gap: 0.75rem;
-    padding: clamp(1.25rem, 3vw, 1.75rem);
-  }
-
-  .event__when {
-    font-size: var(--step--1);
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--accent);
-  }
-
-  .event__name {
-    font-size: var(--step-3);
-  }
-
-  .event__blurb {
-    color: var(--ink-60);
-  }
-
-  .event__facts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin: 0.25rem 0 0;
-  }
-
-  .event__facts div {
-    padding: 0.45rem 0.8rem;
-    border-radius: var(--r-sm);
-    background: var(--rose-mist);
-  }
-
-  .event__facts dt {
-    font-size: 0.68rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink-40);
-  }
-
-  .event__facts dd {
-    margin: 0;
-    font-weight: 500;
-  }
-
-  .event__facts small {
-    font-weight: 400;
-    color: var(--ink-40);
-  }
-
-  .event__seats {
-    font-size: var(--step--1);
-    color: var(--ink-60);
-  }
-
-  .event__seats.is-low {
-    color: var(--hot-pink);
-    font-weight: 500;
-  }
-
-  /* --- the form ----------------------------------------------------------- */
-
-  .panel {
-    position: relative;
-    padding: clamp(1.5rem, 4vw, 2.25rem);
-    border: var(--edge);
-    border-radius: var(--r-xl);
-    background: var(--paper);
-    box-shadow: var(--float);
-  }
-
-  .panel__sticker {
-    position: absolute;
-    top: -2.25rem;
-    right: -1rem;
-    width: clamp(78px, 9vw, 104px);
-  }
-
-  /* On phones the card meets the screen edge — keep the sticker inside it. */
-  @media (max-width: 640px) {
-    .panel__sticker {
-      right: -0.25rem;
+  function update() {
+    if (!box || !totalEl) return;
+    const free = document.querySelector<HTMLInputElement>("[data-use-free]")?.checked ?? false;
+    let total = 0;
+    let first = 0;
+    if (box.dataset.hasTypes === "1" && party) {
+      const guests = [...party.querySelectorAll("[data-party-list] [data-guest]")];
+      guests.forEach((g, i) => {
+        const sub = subtotal(g);
+        if (i === 0) first = sub;
+        total += sub;
+        const el = g.querySelector<HTMLElement>("[data-sub]");
+        if (el) el.textContent = fmt(sub);
+      });
+      const add = party.querySelector<HTMLElement>("[data-add-guest]");
+      if (add) add.hidden = guests.length >= Number(party.dataset.max || 6);
+    } else {
+      const seats = Number(document.querySelector<HTMLSelectElement>("[data-seats]")?.value || 1);
+      first = Number(box.dataset.seatPrice || 0);
+      total = seats * first;
     }
+    totalEl.textContent = fmt(Math.max(0, total - (free ? first : 0)));
   }
 
-  .form {
-    display: grid;
-    gap: 1rem;
-  }
+  let next = party ? Math.max(0, ...[...party.querySelectorAll<HTMLElement>("[data-guest][data-index]")].map((g) => Number(g.dataset.index))) + 1 : 1;
 
-  .form h2,
-  .done h2 {
-    margin-bottom: 0.25rem;
-  }
-
-  /* Leave the top-right corner to the sticker. */
-  .form h2 {
-    padding-right: clamp(3.5rem, 9vw, 5.5rem);
-  }
-
-  .form__error {
-    padding: 0.75rem 1rem;
-    border-radius: var(--r-sm);
-    background: #fee2e2;
-    color: #991b1b;
-    font-weight: 500;
-  }
-
-  .form__row {
-    display: grid;
-    gap: 1rem;
-  }
-
-  @media (min-width: 520px) {
-    .form__row {
-      grid-template-columns: 1.3fr 1fr;
-      align-items: end;
+  party?.addEventListener("click", (event) => {
+    const target = event.target as Element;
+    if (target.closest("[data-add-guest]")) {
+      const tpl = party.querySelector<HTMLTemplateElement>("[data-guest-template]");
+      const list = party.querySelector("[data-party-list]");
+      if (!tpl || !list) return;
+      const row = tpl.content.firstElementChild!.cloneNode(true) as HTMLElement;
+      const i = next++;
+      row.dataset.index = String(i);
+      row.querySelectorAll<HTMLInputElement>("input[data-name]").forEach((input) => {
+        input.name = `g${i}_${input.dataset.name}`;
+      });
+      list.append(row);
+      row.querySelector<HTMLInputElement>("input[data-name=name]")?.focus();
+      update();
+      return;
     }
-  }
-
-  label {
-    display: grid;
-    gap: 0.35rem;
-    font-size: 0.9rem;
-    font-weight: 500;
-  }
-
-  label small {
-    font-weight: 400;
-    color: var(--ink-40);
-  }
-
-  /* 16px+ so phones don't zoom into the field. */
-  input,
-  select,
-  textarea {
-    width: 100%;
-    padding: 0.75rem 0.9rem;
-    border: 1.5px solid rgba(10, 10, 10, 0.18);
-    border-radius: var(--r-sm);
-    background: #fff;
-    font: inherit;
-    font-size: 1rem;
-    transition:
-      border-color 0.15s ease,
-      box-shadow 0.15s ease;
-  }
-
-  textarea {
-    resize: vertical;
-  }
-
-  input:focus,
-  select:focus,
-  textarea:focus {
-    outline: none;
-    border-color: var(--burgundy);
-    box-shadow: 0 0 0 3px rgba(177, 2, 61, 0.15);
-  }
-
-  .ig {
-    display: flex;
-    align-items: center;
-    border: 1.5px solid rgba(10, 10, 10, 0.18);
-    border-radius: var(--r-sm);
-    background: #fff;
-  }
-
-  .ig > span {
-    padding-left: 0.9rem;
-    color: var(--burgundy);
-    font-weight: 600;
-  }
-
-  .ig input {
-    padding-left: 0.2rem;
-    border: 0;
-    box-shadow: none;
-  }
-
-  .ig:focus-within {
-    border-color: var(--burgundy);
-    box-shadow: 0 0 0 3px rgba(177, 2, 61, 0.15);
-  }
-
-  .form__submit {
-    margin-top: 0.25rem;
-    padding: 1rem;
-    border-radius: var(--r-sm);
-    background: var(--burgundy);
-    color: var(--parchment);
-    font-size: 1.05rem;
-    font-weight: 500;
-    transition:
-      transform var(--press) var(--ease-out),
-      background-color 0.15s ease;
-  }
-
-  .form__submit:active {
-    transform: scale(0.98);
-  }
-
-  @media (hover: hover) and (pointer: fine) {
-    .form__submit:hover {
-      background: var(--burgundy-lift);
+    const remove = target.closest("[data-remove-guest]");
+    if (remove) {
+      remove.closest("[data-guest]")?.remove();
+      update();
     }
-  }
+  });
 
-  .form__note {
-    padding: 0.75rem 0.9rem;
-    border-radius: var(--r-sm);
-    background: var(--rose-mist);
-    font-size: var(--step--1);
-    color: var(--ink-70);
-  }
-
-  .form__alt {
-    font-size: var(--step--1);
-    color: var(--ink-60);
-    text-align: center;
-  }
-
-  .form__alt a {
-    color: var(--burgundy);
-    font-weight: 500;
-  }
-
-  /* --- result states ------------------------------------------------------ */
-
-  .done {
-    display: grid;
-    justify-items: center;
-    gap: 0.9rem;
-    padding-block: 1rem;
-    text-align: center;
-  }
-
-  .done p {
-    max-width: 40ch;
-    color: var(--ink-60);
-  }
-
-  .done__icon {
-    font-size: 2.5rem;
-    line-height: 1;
-  }
-
-  .done__code {
-    padding: 0.6rem 1rem;
-    border: 1.5px dashed var(--burgundy);
-    border-radius: var(--r-sm);
-    background: var(--rose-mist);
-    color: var(--ink) !important;
-  }
-
-  .done__code b {
-    margin-left: 0.3em;
-    font-size: 1.1rem;
-    letter-spacing: 0.08em;
-    color: var(--burgundy);
-  }
-
-  .done__actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 0.75rem;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .done {
-      animation: done-in 0.5s var(--ease-out) both;
-    }
-
-    @keyframes done-in {
-      from {
-        opacity: 0;
-        transform: translateY(10px) scale(0.98);
-      }
-    }
-  }
-
-  @media (min-width: 960px) {
-    .reserve__grid {
-      grid-template-columns: 1fr 1.05fr;
-    }
-
-    .reserve__back {
-      grid-column: 1 / -1;
-    }
-
-    .event {
-      position: sticky;
-      top: 7rem;
-    }
-  }
-</style>
+  document.addEventListener("change", (event) => {
+    const t = event.target as Element;
+    if (t.matches("[data-party] input[type=checkbox], [data-use-free], [data-seats]")) update();
+  });
+  update();
+</script>

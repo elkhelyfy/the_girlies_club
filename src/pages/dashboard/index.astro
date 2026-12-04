@@ -1,0 +1,322 @@
+---
+import Kpi from "../../components/dashboard/Kpi.astro";
+import MemberLayout from "../../layouts/MemberLayout.astro";
+import StudioPage from "../../layouts/StudioPage.astro";
+import AdminHome from "../../components/admin/AdminHome.astro";
+import { handleReservationAction, safeBack, withFlash } from "../../lib/adminActions";
+import {
+  PiArrowRight,
+  PiCalendarHeart,
+  PiCheckBold,
+  PiCirclesThree,
+  PiClock,
+  PiFlowerTulip,
+  PiGift,
+  PiMapPin,
+  PiSparkleFill,
+  PiTicket,
+  PiConfetti,
+  PiStar,
+} from "react-icons/pi";
+import { getPass, sessionsLeft, PASS_STATUS } from "../../lib/passes";
+import { attendedWorkshops } from "../../lib/contributions";
+import { getUserReservations, isUpcomingLive, memberStatus } from "../../lib/userAuth";
+import { getMemberLoyalty, loyaltyHint } from "../../lib/loyalty";
+import { dayMonth, weekday } from "../../lib/dates";
+import { price } from "../../data/site";
+
+const user = Astro.locals.user;
+if (!user) {
+  return Astro.redirect("/login?next=/dashboard");
+}
+
+// One dashboard, two homes: the manager (admin) sees what needs doing; the
+// client (member) sees her bookings and loyalty card.
+const showAdmin = user.role === "admin";
+
+if (showAdmin && Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const flash = (await handleReservationAction(form)) ?? { error: "Unknown action." };
+  return Astro.redirect(withFlash(safeBack(form, "/dashboard"), flash));
+}
+
+const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hourCycle: "h23", timeZone: "Africa/Casablanca" }).format(new Date()));
+const hello = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+
+const [reservations, loyalty] = await Promise.all([
+  getUserReservations(user.id),
+  getMemberLoyalty(user.id),
+]);
+
+const upcomingReservations = reservations
+  .filter((r) => isUpcomingLive(r))
+  .sort((a, b) => a.date.localeCompare(b.date) || a.start_time.localeCompare(b.start_time));
+
+const nextBooking = upcomingReservations[0] ?? null;
+
+// Cancelled, wait-listed and no-show bookings don't count towards "booked".
+const counted = reservations.filter((r) => ["pending", "confirmed", "attended"].includes(r.status));
+const totalSeats = counted.reduce((acc, r) => acc + (r.seats || 1), 0);
+const nextStatus = nextBooking ? memberStatus(nextBooking.status) : null;
+
+
+const firstName = user.name.trim().split(/\s+/)[0] || user.username;
+const [pass, attended] = showAdmin ? [undefined, []] : await Promise.all([getPass(user.id), attendedWorkshops(user.id)]);
+const toShare = attended.filter((w) => w.photo_status === "none" || w.review_status === "none").length;
+const passLeft = sessionsLeft(pass);
+const cardPct = Math.round((loyalty.card.filled / Math.max(1, loyalty.card.size)) * 100);
+---
+
+{
+  showAdmin ? (
+    <StudioPage title={hello} intro="Requests to confirm, the next events and the numbers for this month.">
+      <AdminHome />
+    </StudioPage>
+  ) : (
+<MemberLayout
+  title="Overview"
+  description="Your bookings, your loyalty card and your next workshop."
+>
+  <h1 class="sr-only">My space</h1>
+
+  <!-- welcome hero -->
+  <section class="grain relative overflow-hidden rounded-3xl bg-wine-600 px-6 py-6 text-cream-100 shadow-[0_24px_48px_-34px] shadow-wine-900 sm:px-8">
+    <div aria-hidden="true" class="pointer-events-none absolute inset-0">
+      <div class="absolute -top-24 -right-16 size-80 rounded-full bg-wine-400/40 blur-3xl"></div>
+      <div class="dots absolute right-8 bottom-6 hidden h-20 w-28 text-cream-200/25 sm:block"></div>
+      <PiFlowerTulip className="absolute -right-4 -bottom-6 size-32 rotate-12 text-wine-500/50" />
+      <PiSparkleFill className="absolute top-8 right-[30%] hidden size-5 text-honey sm:block" />
+    </div>
+    <div class="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+      <div class="max-w-xl">
+        <p class="font-script text-xl text-wine-200 sm:text-2xl">{hello.toLowerCase()}, girlie</p>
+        <p class="font-display text-3xl leading-tight font-bold sm:text-4xl">
+          Hello <span class="italic text-cream-200">{firstName}</span>
+        </p>
+        <p class="mt-1.5 text-sm text-cream-100/85 sm:text-base">
+          {
+            nextBooking
+              ? `Your next table is ${weekday(nextBooking.date)} ${dayMonth(nextBooking.date)} at ${nextBooking.start_time}. We can't wait to see you.`
+              : "Nothing booked yet. Pick a workshop and save your seat at the table."
+          }
+        </p>
+      </div>
+      <div class="flex flex-wrap gap-3">
+        <a
+          href="/dashboard/calendar"
+          class="inline-flex h-10 items-center gap-2 rounded-full bg-cream-200 px-5 text-sm font-medium text-wine-800 transition-[background-color,transform] hover:bg-cream-50 active:scale-[0.97]"
+        >
+          <PiCalendarHeart className="size-5" aria-hidden="true" /> Book a workshop
+        </a>
+        <a
+          href="/dashboard/bookings"
+          class="inline-flex h-10 items-center gap-2 rounded-full border-2 border-cream-200/50 px-5 text-sm font-medium text-cream-100 transition-colors hover:bg-cream-200 hover:text-wine-800"
+        >
+          My bookings
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <!-- numbers: compact, one line each -->
+  <section class="mt-4 grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4" aria-label="My numbers">
+    <Kpi
+      href="/dashboard/rewards"
+      Icon={PiGift}
+      value={loyalty.ready.length}
+      label="Rewards ready"
+      note={loyalty.ready.length ? loyalty.ready[0].title : loyalty.next ? `Next: ${loyalty.next.title}` : "All collected"}
+      hot={loyalty.ready.length > 0}
+    />
+    <Kpi
+      href="/dashboard/fidelity"
+      Icon={PiCirclesThree}
+      value={loyalty.card.filled}
+      unit={`/${loyalty.card.size}`}
+      label={`Circles · card ${loyalty.card.cardNumber}`}
+      fill={cardPct}
+    />
+    <Kpi
+      href="/dashboard/bookings"
+      Icon={PiCalendarHeart}
+      value={upcomingReservations.length}
+      label="Coming up"
+      note={nextBooking ? `Next: ${weekday(nextBooking.date)} ${dayMonth(nextBooking.date)}` : "Nothing booked yet"}
+    />
+    <Kpi
+      href="/dashboard/bookings?view=past"
+      Icon={PiTicket}
+      value={counted.length}
+      label="Workshops booked"
+      note={`${totalSeats} seat${totalSeats === 1 ? "" : "s"} in total`}
+    />
+  </section>
+
+  <!-- the club -->
+  <section class="mt-3 grid gap-2.5 sm:grid-cols-3 sm:gap-3" aria-label="More from the club">
+    <a href="/dashboard/journey" class="group flex items-center gap-3 rounded-2xl bg-cream-50 px-4 py-3 ring-1 ring-wine-600/10 transition-colors hover:ring-wine-600/30">
+      <span class="grid size-9 shrink-0 place-items-center rounded-xl bg-wine-100 text-wine-600"><PiFlowerTulip className="size-[18px]" aria-hidden="true" /></span>
+      <span class="min-w-0">
+        <span class="block text-sm font-semibold text-wine-900">My workshops</span>
+        <span class="block truncate text-xs text-wine-950/60">{attended.length ? (toShare ? `${toShare} waiting for your photo or review` : `${attended.length} table${attended.length === 1 ? "" : "s"} so far`) : "Your makes and reviews live here"}</span>
+      </span>
+    </a>
+    <a href="/dashboard/pass" class="group flex items-center gap-3 rounded-2xl bg-cream-50 px-4 py-3 ring-1 ring-wine-600/10 transition-colors hover:ring-wine-600/30">
+      <span class="grid size-9 shrink-0 place-items-center rounded-xl bg-wine-100 text-wine-600"><PiStar className="size-[18px]" aria-hidden="true" /></span>
+      <span class="min-w-0">
+        <span class="block text-sm font-semibold text-wine-900">Girlies Pass</span>
+        <span class="block truncate text-xs text-wine-950/60">{pass ? (passLeft !== null ? `${passLeft} workshop${passLeft === 1 ? "" : "s"} left this month` : PASS_STATUS[pass.status].label) : "Two workshops a month. Join the list"}</span>
+      </span>
+    </a>
+    <a href="/dashboard/private" class="group flex items-center gap-3 rounded-2xl bg-cream-50 px-4 py-3 ring-1 ring-wine-600/10 transition-colors hover:ring-wine-600/30">
+      <span class="grid size-9 shrink-0 place-items-center rounded-xl bg-wine-100 text-wine-600"><PiConfetti className="size-[18px]" aria-hidden="true" /></span>
+      <span class="min-w-0">
+        <span class="block text-sm font-semibold text-wine-900">Private party</span>
+        <span class="block truncate text-xs text-wine-950/60">Birthday, EVJF, team day: we bring the table</span>
+      </span>
+    </a>
+  </section>
+
+  <div class="mt-6 grid gap-6 xl:grid-cols-2">
+    <!-- next workshop -->
+    <section>
+      <p class="font-script text-xl text-wine-500">booking</p>
+      <h2 class="font-display text-2xl font-semibold text-wine-800">Your next workshop</h2>
+
+      {
+        nextBooking ? (
+          <article class="mt-4 overflow-hidden rounded-3xl bg-cream-50 ring-1 ring-wine-600/10">
+            <div class="flex items-start gap-5 p-6">
+              <div class="flex w-20 shrink-0 flex-col items-center rounded-2xl bg-wine-600 py-3 text-cream-100">
+                <span class="text-[0.7rem] font-semibold tracking-widest uppercase opacity-80">{weekday(nextBooking.date)}</span>
+                <span class="font-display text-3xl leading-none font-bold tabular-nums">{nextBooking.date.split("-")[2]}</span>
+                <span class="text-xs font-medium">{dayMonth(nextBooking.date).split(" ")[1]}</span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap gap-2">
+                  {nextBooking.craft && (
+                    <span class="rounded-full bg-wine-100 px-3 py-0.5 text-xs font-semibold text-wine-700" lang="fr">
+                      {nextBooking.craft}
+                    </span>
+                  )}
+                  {nextStatus && (
+                    <span class="rounded-full px-3 py-0.5 text-xs font-semibold" style={`background:${nextStatus.soft}; color:${nextStatus.color}`}>
+                      {nextStatus.label}
+                    </span>
+                  )}
+                </div>
+                <h3 class="font-display mt-2 text-2xl leading-snug font-semibold text-wine-800">{nextBooking.event_name}</h3>
+                <ul class="mt-3 space-y-1.5 text-sm text-wine-950/65">
+                  <li class="flex items-center gap-2">
+                    <PiClock className="size-4 text-wine-500" aria-hidden="true" />
+                    <span class="tabular-nums">{nextBooking.start_time} – {nextBooking.end_time}</span>
+                  </li>
+                  {nextBooking.location_name && (
+                    <li class="flex items-center gap-2">
+                      <PiMapPin className="size-4 text-wine-500" aria-hidden="true" />
+                      {nextBooking.location_name}
+                    </li>
+                  )}
+                  <li class="flex items-center gap-2">
+                    <PiTicket className="size-4 text-wine-500" aria-hidden="true" />
+                    Ref <code class="rounded bg-wine-100 px-1.5 font-mono text-xs text-wine-800">{nextBooking.code}</code>
+                  </li>
+                </ul>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-3 border-t border-wine-600/10 bg-wine-50/60 px-6 py-4 text-sm">
+              <span class="tabular-nums text-wine-950/70">
+                <b class="text-wine-800">{nextBooking.seats}</b> {nextBooking.seats === 1 ? "seat" : "seats"} · {price(nextBooking.amount)}
+              </span>
+              <a href="/dashboard/bookings" class="inline-flex items-center gap-1.5 font-medium text-wine-600 hover:text-wine-800">
+                See my bookings & pass <PiArrowRight className="size-4" aria-hidden="true" />
+              </a>
+            </div>
+          </article>
+        ) : (
+          <div class="mt-4 flex items-center gap-4 rounded-3xl border-2 border-dashed border-wine-200 bg-cream-50 p-5">
+            <span class="grid size-11 shrink-0 place-items-center rounded-full bg-wine-100 text-wine-600">
+              <PiFlowerTulip className="size-6" aria-hidden="true" />
+            </span>
+            <div class="min-w-0 flex-1">
+              <h3 class="font-display text-lg font-semibold text-wine-800">No workshop booked yet</h3>
+              <p class="text-sm text-wine-950/60">Crochet, painting and broderie dates are on the calendar.</p>
+            </div>
+            <a
+              href="/dashboard/calendar"
+              class="inline-flex h-10 shrink-0 items-center gap-2 rounded-full bg-wine-600 px-4 text-sm font-medium text-cream-100 hover:bg-wine-700"
+            >
+              See the calendar <PiArrowRight className="size-4" aria-hidden="true" />
+            </a>
+          </div>
+        )
+      }
+    </section>
+
+    <!-- loyalty -->
+    <section>
+      <p class="font-script text-xl text-wine-500">loyalty</p>
+      <h2 class="font-display text-2xl font-semibold text-wine-800">My circles</h2>
+
+      <div class="mt-4 rounded-3xl bg-cream-50 p-6 ring-1 ring-wine-600/10">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <span class="rounded-full bg-wine-600 px-3 py-0.5 text-xs font-semibold tracking-wide text-cream-100 uppercase">
+              Card {loyalty.card.cardNumber}
+            </span>
+            <p class="font-display mt-3 text-3xl font-bold text-wine-800 tabular-nums">
+              {loyalty.card.filled} <span class="text-lg font-medium text-wine-950/50">of {loyalty.card.size}</span>
+            </p>
+          </div>
+          <div class="text-right">
+            <p class="font-display text-3xl font-bold text-wine-600 tabular-nums">{loyalty.circles}</p>
+            <p class="text-xs text-wine-950/50">circles in total</p>
+          </div>
+        </div>
+
+        <ol
+          class="mt-6 grid grid-cols-5 gap-2.5 sm:grid-cols-10"
+          aria-label={`Circles: ${loyalty.card.filled} of ${loyalty.card.size}`}
+        >
+          {
+            Array.from({ length: loyalty.card.size }, (_, i) => i + 1).map((slot) => {
+              const done = slot <= loyalty.card.filled;
+              return (
+                <li
+                  class:list={[
+                    "grid aspect-square place-items-center rounded-full text-xs font-semibold tabular-nums",
+                    done ? "bg-wine-600 text-cream-100 shadow-[0_8px_16px_-8px] shadow-wine-700" : "border-2 border-dashed border-wine-200 text-wine-950/35",
+                  ]}
+                >
+                  {done ? <PiCheckBold className="size-4" aria-hidden="true" /> : slot}
+                </li>
+              );
+            })
+          }
+        </ol>
+
+        <div class="mt-5 h-2 overflow-hidden rounded-full bg-wine-100" aria-hidden="true">
+          <div class="h-full rounded-full bg-wine-600" style={`width:${cardPct}%`}></div>
+        </div>
+        <p class="mt-3 text-sm text-wine-950/70">{loyaltyHint(loyalty)}</p>
+
+        <div class="mt-6 flex flex-wrap gap-3">
+          <a
+            href="/dashboard/fidelity"
+            class="inline-flex h-11 items-center gap-2 rounded-full bg-wine-600 px-5 text-sm font-medium text-cream-100 hover:bg-wine-700"
+          >
+            See my circles <PiArrowRight className="size-4" aria-hidden="true" />
+          </a>
+          <a
+            href="/dashboard/rewards"
+            class="inline-flex h-11 items-center gap-2 rounded-full border-2 border-wine-600/70 px-5 text-sm font-medium text-wine-700 hover:bg-wine-600 hover:text-cream-100"
+          >
+            <PiGift className="size-4" aria-hidden="true" /> Rewards
+          </a>
+        </div>
+      </div>
+    </section>
+  </div>
+</MemberLayout>
+  )
+}

@@ -1,0 +1,78 @@
+---
+/**
+ * "Plan my private party": used on the public /private page and in the
+ * member's dashboard (where her contact details are already known).
+ */
+import { PiPaperPlaneTilt } from "react-icons/pi";
+import { MAX_GUESTS, MIN_GUESTS, OCCASIONS, VENUES, VENUE_KEYS } from "../lib/requests";
+import type { Workshop } from "../lib/workshops";
+import { todayISO } from "../lib/content";
+import { ui } from "../lib/ui";
+
+interface Props {
+  workshops: Workshop[];
+  /** Signed-in member: contact fields are optional and prefilled. */
+  member?: { name: string; phone: string; email: string } | null;
+  submitLabel?: string;
+}
+
+const { workshops, member, submitLabel = "Send my request" } = Astro.props;
+const preselect = Number(Astro.url.searchParams.get("workshop")) || null;
+---
+
+<form method="post" class="space-y-5">
+  <input class="sr-only" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" />
+  <div class="grid gap-4 sm:grid-cols-2">
+    <label class={ui.label}>
+      The occasion
+      <select name="occasion" class={ui.input}>
+        {OCCASIONS.map((o) => <option>{o}</option>)}
+      </select>
+    </label>
+    <label class={ui.label}>
+      Guests <span class={ui.hint}>{MIN_GUESTS} to {MAX_GUESTS}, you included.</span>
+      <input type="number" name="guests" min={MIN_GUESTS} max={MAX_GUESTS} value="8" required class={ui.input} />
+    </label>
+  </div>
+  <div class="grid gap-4 sm:grid-cols-2">
+    <label class={ui.label}>
+      Preferred date <span class={ui.hint}>Leave empty if you are flexible.</span>
+      <input type="date" name="preferred_date" min={todayISO()} class={ui.input} />
+    </label>
+    <label class={ui.label}>
+      Workshop
+      <select name="workshop_id" class={ui.input}>
+        <option value="">Help me choose</option>
+        {workshops.map((w) => <option value={w.id} selected={preselect === w.id}>{w.title} · {w.craft}</option>)}
+      </select>
+    </label>
+  </div>
+  <div class="grid gap-4 sm:grid-cols-2">
+    <label class={ui.label}>
+      Where
+      <select name="venue" class={ui.input}>
+        {VENUE_KEYS.map((v) => <option value={v}>{VENUES[v]}</option>)}
+      </select>
+    </label>
+    <label class={ui.label}>Neighbourhood / city <input name="area" maxlength="80" placeholder="Maarif, Casablanca" class={ui.input} /></label>
+  </div>
+
+  <fieldset class="min-w-0 space-y-4 rounded-2xl border border-wine-600/10 p-4">
+    <legend class="px-1 text-sm font-semibold text-wine-900">How we reach you</legend>
+    {member && <p class="text-xs text-wine-950/55">We'll use the details on your account unless you change them here.</p>}
+    <label class={ui.label}>Your name <input name="name" maxlength="80" required={!member} value={member?.name ?? ""} class={ui.input} /></label>
+    <div class="grid gap-4 sm:grid-cols-3">
+      <label class={ui.label}>WhatsApp <input type="tel" name="phone" maxlength="30" value={member?.phone ?? ""} placeholder="06 12 34 56 78" class={ui.input} /></label>
+      <label class={ui.label}>Email <input type="email" name="email" maxlength="254" value={member?.email ?? ""} class={ui.input} /></label>
+      <label class={ui.label}>Instagram <input name="instagram" maxlength="60" placeholder="@" class={ui.input} /></label>
+    </div>
+  </fieldset>
+
+  <label class={ui.label}>
+    Anything else? <span class={ui.hint}>Theme, colours, a surprise, dietary needs for the pause café…</span>
+    <textarea name="message" maxlength="1000" class={ui.textarea}></textarea>
+  </label>
+
+  <button class={ui.btn}><PiPaperPlaneTilt className="size-4" aria-hidden="true" /> {submitLabel}</button>
+  <p class="text-xs text-wine-950/50">We reply within two days with a quote. Nothing is booked until you confirm and pay the deposit.</p>
+</form>

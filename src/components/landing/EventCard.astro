@@ -1,0 +1,132 @@
+---
+/** One bookable session card — used on the landing page and the calendar. */
+import { PiArrowRight, PiCalendarPlus, PiClock, PiFlowerTulip, PiMapPin, PiUsersThree } from "react-icons/pi";
+import type { EventRow } from "../../lib/bookings";
+import { dayMonth, weekday } from "../../lib/dates";
+import { price } from "../../data/site";
+import Pic from "../ui/Pic.astro";
+
+interface Props {
+  event: EventRow;
+  index?: number;
+  /** Adds an "add to my calendar" link (calendar page). */
+  withIcs?: boolean;
+}
+
+const { event: e, index = 0, withIcs = false } = Astro.props;
+
+const cancelled = e.phase === "cancelled";
+const bookable = e.phase === "open" || e.phase === "full";
+const taken = Math.min(100, Math.max(0, ((e.capacity - e.seats_left) / Math.max(1, e.capacity)) * 100));
+const status = cancelled
+  ? { text: "This session is cancelled", low: true }
+  : e.phase === "full"
+    ? { text: "Full: join the wait list", low: true }
+    : e.phase === "closed"
+      ? { text: "Bookings closed", low: true }
+      : e.seats_left <= 4
+        ? { text: `Only ${e.seats_left} seat${e.seats_left === 1 ? "" : "s"} left`, low: true }
+        : { text: `${e.seats_left} of ${e.capacity} seats left`, low: false };
+const flag = cancelled ? "Cancelled" : e.phase === "full" ? "Full" : e.phase === "closed" ? "Closed" : e.is_new === 1 ? "New" : null;
+---
+
+<li
+  id={`event-${e.id}`}
+  data-reveal
+  style={`--delay:${(index % 4) * 90}ms`}
+  class:list={[
+    "group flex scroll-mt-28 flex-col overflow-hidden rounded-[1.75rem] bg-cream-50 shadow-[0_24px_50px_-30px] shadow-wine-900/50 ring-1 ring-wine-600/10 transition-[transform,box-shadow] duration-300 target:ring-4 target:ring-wine-400",
+    cancelled ? "opacity-70" : "hover:-translate-y-1.5 hover:shadow-[0_34px_60px_-30px]",
+  ]}
+>
+  <div class="relative aspect-[4/3] overflow-hidden bg-wine-100">
+    {
+      e.image ? (
+        <Pic
+          src={e.image}
+          alt={e.alt}
+          widths={[320, 560, 720]}
+          sizes="(min-width: 1024px) 300px, (min-width: 640px) 45vw, 90vw"
+          class:list={["size-full object-cover transition-transform duration-500 group-hover:scale-105", cancelled && "grayscale"]}
+        />
+      ) : (
+        <div class="grid size-full place-items-center text-wine-300" aria-hidden="true">
+          <PiFlowerTulip className="size-16" />
+        </div>
+      )
+    }
+    <span class="absolute top-3 left-3 flex flex-col items-center rounded-2xl bg-cream-50 px-3 py-2 leading-none text-wine-800 shadow-md">
+      <span class="text-[0.7rem] font-semibold tracking-wider text-wine-500 uppercase">{weekday(e.date)}</span>
+      <span class="font-display mt-1 text-lg font-bold">{dayMonth(e.date)}</span>
+    </span>
+    <span class="absolute top-3 right-3 flex gap-1.5">
+      {flag && <span class="rounded-full bg-cream-50 px-3 py-1 text-xs font-semibold text-wine-700">{flag}</span>}
+      <span class="rounded-full bg-wine-600 px-3 py-1 text-xs font-medium text-cream-100" lang="fr">{e.craft}</span>
+    </span>
+  </div>
+
+  <div class="flex flex-1 flex-col p-5">
+    <h3 class:list={["font-display text-xl leading-snug font-semibold text-wine-800", cancelled && "line-through"]}>{e.name}</h3>
+    <p class="mt-1 text-xs font-medium tracking-wide text-wine-500 uppercase">{e.level}</p>
+    {e.blurb && <p class="mt-3 line-clamp-3 text-sm leading-relaxed text-wine-950/65">{e.blurb}</p>}
+
+    <ul class="mt-4 space-y-2 text-sm text-wine-950/70">
+      <li class="flex items-center gap-2">
+        <PiClock className="size-4 shrink-0 text-wine-500" aria-hidden="true" />
+        {e.start_time} – {e.end_time}
+      </li>
+      {
+        e.location && (
+          <li class="flex items-center gap-2">
+            <PiMapPin className="size-4 shrink-0 text-wine-500" aria-hidden="true" />
+            <span class="truncate">{e.location}</span>
+          </li>
+        )
+      }
+      <li class:list={["flex items-center gap-2", status.low && "font-medium text-wine-600"]}>
+        <PiUsersThree className="size-4 shrink-0 text-wine-500" aria-hidden="true" />
+        {status.text}
+      </li>
+    </ul>
+    {
+      !cancelled && (
+        <div class="mt-3 h-1.5 overflow-hidden rounded-full bg-wine-100" aria-hidden="true">
+          <div class="h-full rounded-full bg-wine-500" style={`width:${taken}%`} />
+        </div>
+      )
+    }
+
+    <div class="mt-auto flex items-center justify-between gap-3 pt-6">
+      <p class="font-display text-2xl leading-none font-bold whitespace-nowrap text-wine-700">
+        {price(e.price)}
+        <span class="mt-1 block font-sans text-xs font-normal text-wine-950/50">per seat</span>
+      </p>
+      {
+        bookable ? (
+          <a
+            href={`/reserve/${e.id}`}
+            class="inline-flex h-10 items-center gap-1.5 rounded-full bg-wine-600 px-4 text-sm font-medium text-cream-100 transition-[background-color,transform] hover:bg-wine-700 active:scale-[0.97]"
+          >
+            {e.phase === "full" ? "Wait list" : "Reserve"}
+            <span class="sr-only"> a seat at {e.name}</span>
+            <PiArrowRight aria-hidden="true" />
+          </a>
+        ) : (
+          <span class="text-sm font-medium text-wine-950/50">{cancelled ? "Cancelled" : "Closed"}</span>
+        )
+      }
+    </div>
+
+    {
+      withIcs && !cancelled && (
+        <a
+          href={`/calendar/${e.id}.ics`}
+          download
+          class="mt-4 inline-flex items-center gap-1.5 self-start text-sm font-medium text-wine-600 underline decoration-wine-300 underline-offset-4 hover:decoration-wine-600"
+        >
+          <PiCalendarPlus className="size-4" aria-hidden="true" /> Add to my calendar
+        </a>
+      )
+    }
+  </div>
+</li>

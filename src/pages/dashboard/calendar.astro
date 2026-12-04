@@ -1,0 +1,517 @@
+---
+/**
+ * Book a workshop, with Day / Week / Month views like a phone calendar.
+ *   Month  the month at a glance; on a phone each day shows dots, and a tap
+ *          opens that day.
+ *   Week   seven days side by side (stacked on a phone).
+ *   Day    an hour-by-hour timeline of the day.
+ * Every session links straight to its booking page; the ones she already holds
+ * a seat for are filled in, so the calendar doubles as her plan.
+ */
+import { PiArrowRight, PiCaretLeft, PiCaretRight, PiCheckCircle, PiClock, PiFlowerTulip, PiMapPin } from "react-icons/pi";
+import MemberLayout from "../../layouts/MemberLayout.astro";
+import { getUserReservations } from "../../lib/userAuth";
+import { eventsBetween, upcomingEvents, type EventRow } from "../../lib/bookings";
+import { optionsByWorkshop, fromPrice } from "../../lib/workshops";
+import { todayISO } from "../../lib/content";
+import { addDays, daysInMonth, dayMonth, iso, longDay, mondayIndex, monthTitle, shiftMonth, weekStart, weekday } from "../../lib/dates";
+import { price } from "../../data/site";
+
+const user = Astro.locals.user;
+if (!user) {
+  return Astro.redirect("/login?next=/dashboard/calendar");
+}
+
+/* --- which view, which date ------------------------------------------------ */
+
+type View = "day" | "week" | "month";
+const today = todayISO();
+const params = Astro.url.searchParams;
+const view: View = params.get("view") === "day" ? "day" : params.get("view") === "week" ? "week" : "month";
+
+// ?date=YYYY-MM-DD (or the older ?month=YYYY-MM), from this month to two years ahead.
+const minDate = `${today.slice(0, 7)}-01`;
+const maxDate = addDays(today, 730);
+let date = params.get("date") ?? (params.get("month") ? `${params.get("month")}-01` : today);
+if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) date = today;
+if (date < minDate) date = minDate;
+if (date > maxDate) date = maxDate;
+
+const [y, m] = date.split("-").map(Number);
+let from: string;
+let to: string;
+let prevDate: string;
+let nextDate: string;
+let title: string;
+if (view === "month") {
+  from = iso(y, m, 1);
+  to = iso(y, m, daysInMonth(y, m));
+  const p = shiftMonth(y, m, -1);
+  const n = shiftMonth(y, m, 1);
+  prevDate = iso(p.y, p.m, 1);
+  nextDate = iso(n.y, n.m, 1);
+  title = monthTitle(y, m);
+} else if (view === "week") {
+  from = weekStart(date);
+  to = addDays(from, 6);
+  prevDate = addDays(from, -7);
+  nextDate = addDays(from, 7);
+  title = `${dayMonth(from)} – ${dayMonth(to)}`;
+} else {
+  from = to = date;
+  prevDate = addDays(date, -1);
+  nextDate = addDays(date, 1);
+  title = longDay(date);
+}
+// No browsing into ranges that are entirely over.
+const canGoBack = addDays(from, -1) >= today;
+const showsToday = from <= today && today <= to;
+
+const link = (v: View, d: string) => `/dashboard/calendar?view=${v}&date=${d}`;
+
+/* --- the sessions -------------------------------------------------------------- */
+
+const [events, userReservations, types] = await Promise.all([
+  eventsBetween(from, to),
+  getUserReservations(user.id),
+  optionsByWorkshop(),
+]);
+const booked = new Set(userReservations.filter((r) => ["pending", "confirmed", "waitlist", "attended"].includes(r.status)).map((r) => r.event_id));
+const byDay = events.reduce((map, e) => map.set(e.date, [...(map.get(e.date) ?? []), e]), new Map<string, EventRow[]>());
+const agenda = events.filter((e) => e.date >= today);
+const crafts = [...new Set(agenda.map((e) => e.craft).filter(Boolean))];
+// For an empty day or week: the next session after it.
+const nextUp = agenda.length ? null : ((await upcomingEvents({ limit: 20 })).find((e) => e.date > to) ?? null);
+
+// Crafts are stored in French; show them in English. One soft colour each.
+const CRAFT: Record<string, { label: string; dot: string; soft: string }> = {
+  Crochet: { label: "Crochet", dot: "#b1023d", soft: "#fbe3ea" },
+  Peinture: { label: "Painting", dot: "#8e2f7d", soft: "#f6e4f1" },
+  Broderie: { label: "Broderie", dot: "#9a5a0c", soft: "#fbefd9" },
+  Other: { label: "Other", dot: "#4d0119", soft: "#efe2e6" },
+};
+const craftOf = (c: string) => CRAFT[c] ?? { ...CRAFT.Other, label: c };
+const priceOf = (e: EventRow) => {
+  const opts = e.workshop_id ? (types.get(e.workshop_id) ?? []) : [];
+  return `${opts.length > 1 ? "from " : ""}${price(fromPrice(e, opts))}`;
+};
+const seatsText = (e: EventRow) =>
+  e.phase === "full" ? "full, wait list open" : e.phase === "open" ? `${e.seats_left} seat${e.seats_left === 1 ? "" : "s"} left` : e.phase === "cancelled" ? "cancelled" : "bookings closed";
+const bookable = (e: EventRow) => (e.phase === "open" || e.phase === "full") && e.date >= today;
+
+/* --- month grid -------------------------------------------------------------- */
+
+const cells: ({ day: number; date: string } | null)[] =
+  view === "month"
+    ? [
+        ...Array.from({ length: mondayIndex(y, m, 1) }, () => null),
+        ...Array.from({ length: daysInMonth(y, m) }, (_, i) => ({ day: i + 1, date: iso(y, m, i + 1) })),
+      ]
+    : [];
+while (cells.length % 7) cells.push(null);
+
+/* --- week columns -------------------------------------------------------------- */
+
+const weekDays = view === "week" ? Array.from({ length: 7 }, (_, i) => addDays(from, i)) : [];
+
+/* --- day timeline -------------------------------------------------------------- */
+
+const HOUR_PX = 56;
+const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const dayEvents = view === "day" ? (byDay.get(date) ?? []) : [];
+const firstHour = Math.min(9, ...dayEvents.map((e) => Math.floor(toMin(e.start_time) / 60)));
+const lastHour = Math.max(20, ...dayEvents.map((e) => Math.ceil(toMin(e.end_time) / 60)));
+const hours = Array.from({ length: lastHour - firstHour }, (_, i) => firstHour + i);
+const nowMin = (() => {
+  const t = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Africa/Casablanca" }).format(new Date());
+  return toMin(t);
+})();
+
+const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const navBtn = "grid size-9 place-items-center rounded-full border border-wine-600/20 text-wine-700 transition-colors hover:bg-wine-600 hover:text-cream-100";
+const seg = "inline-flex h-8 items-center rounded-full px-3.5 text-sm font-medium transition-colors";
+---
+
+<MemberLayout title="Book a workshop" description="The Girlies Club workshops by day, week or month. Pick a date and save a seat.">
+  <header>
+    <p class="font-script text-2xl text-wine-500">save a seat</p>
+    <h1 class="font-display text-3xl leading-tight font-bold text-wine-800 sm:text-5xl">Workshop calendar</h1>
+  </header>
+
+  <!-- toolbar: view switcher, range, navigation -->
+  <div class="sticky top-16 z-20 -mx-4 mt-4 flex flex-wrap items-center justify-between gap-2 bg-cream-100/90 px-4 py-2 backdrop-blur sm:static sm:mx-0 sm:bg-transparent sm:px-0 sm:backdrop-blur-none">
+    <nav class="inline-flex rounded-full bg-cream-50 p-1 ring-1 ring-wine-600/10" aria-label="Calendar view">
+      {
+        (["day", "week", "month"] as View[]).map((v) => (
+          <a
+            href={link(v, view === "month" && v !== "month" ? (showsToday ? today : from) : date)}
+            class:list={[seg, view === v ? "bg-wine-600 text-cream-100" : "text-wine-800 hover:bg-wine-50"]}
+            aria-current={view === v ? "page" : undefined}
+          >
+            {v === "day" ? "Day" : v === "week" ? "Week" : "Month"}
+          </a>
+        ))
+      }
+    </nav>
+    <div class="flex items-center gap-1.5">
+      {
+        !showsToday && (
+          <a href={link(view, today)} class="inline-flex h-9 items-center rounded-full px-3 text-sm font-medium text-wine-700 hover:bg-wine-100">
+            Today
+          </a>
+        )
+      }
+      {
+        canGoBack ? (
+          <a href={link(view, prevDate)} class={navBtn} aria-label={`Previous ${view}`}>
+            <PiCaretLeft className="size-4" aria-hidden="true" />
+          </a>
+        ) : (
+          <span class={`${navBtn} pointer-events-none opacity-30`} aria-hidden="true">
+            <PiCaretLeft className="size-4" />
+          </span>
+        )
+      }
+      <a href={link(view, nextDate)} class={navBtn} aria-label={`Next ${view}`}>
+        <PiCaretRight className="size-4" aria-hidden="true" />
+      </a>
+    </div>
+  </div>
+
+  <div class:list={["mt-3 grid items-start gap-6", view !== "day" && "xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]"]}>
+    <section class="rounded-3xl bg-cream-50 p-3 ring-1 ring-wine-600/10 sm:p-5" aria-labelledby="range-title">
+      <h2 id="range-title" class="font-display px-1 text-xl font-bold text-wine-800 sm:text-2xl">{title}</h2>
+
+      {/* ---------------------------------------------------------------- MONTH */}
+      {
+        view === "month" && (
+          <>
+            <div class="mt-3 grid grid-cols-7 gap-1 text-center" aria-hidden="true">
+              {DOW.map((d) => (
+                <span class:list={["pb-1 text-[0.65rem] font-semibold tracking-widest uppercase", d === "Sat" || d === "Sun" ? "text-wine-600" : "text-wine-950/40"]}>
+                  <span class="sm:hidden">{d[0]}</span>
+                  <span class="hidden sm:inline">{d}</span>
+                </span>
+              ))}
+            </div>
+            <div class="grid grid-cols-7 gap-1">
+              {cells.map((cell) => {
+                if (!cell) return <span class="min-h-12 sm:min-h-20" aria-hidden="true" />;
+                const list = byDay.get(cell.date) ?? [];
+                const past = cell.date < today;
+                const isToday = cell.date === today;
+                return (
+                  <div
+                    class:list={[
+                      "relative flex min-h-12 flex-col items-center gap-1 rounded-xl p-1 sm:min-h-20 sm:items-stretch sm:p-1.5",
+                      isToday ? "ring-2 ring-wine-600" : "ring-1 ring-wine-600/8",
+                      list.length && !past ? "bg-white" : past ? "bg-transparent" : "bg-cream-100/60",
+                    ]}
+                  >
+                    <a
+                      href={link("day", cell.date)}
+                      class:list={[
+                        "grid size-6 place-items-center rounded-full text-xs font-semibold after:absolute after:inset-0 sm:after:hidden",
+                        isToday ? "bg-wine-600 text-cream-100" : past ? "text-wine-950/25" : "text-wine-950/75 hover:bg-wine-100",
+                      ]}
+                      aria-label={`${longDay(cell.date)}${list.length ? `, ${list.length} workshop${list.length === 1 ? "" : "s"}` : ""}`}
+                    >
+                      {cell.day}
+                    </a>
+                    {/* phone: a dot per session */}
+                    {list.length > 0 && (
+                      <span class="flex gap-0.5 sm:hidden" aria-hidden="true">
+                        {list.slice(0, 3).map((e) => (
+                          <span class="size-1.5 rounded-full" style={`background:${craftOf(e.craft).dot}`} />
+                        ))}
+                      </span>
+                    )}
+                    {/* larger screens: the sessions themselves */}
+                    {list.slice(0, 2).map((e) => {
+                      const c = craftOf(e.craft);
+                      const mine = booked.has(e.id);
+                      return (
+                        <a
+                          href={bookable(e) ? `/reserve/${e.id}` : link("day", e.date)}
+                          class:list={["hidden truncate rounded-md px-1.5 py-0.5 text-[0.7rem] leading-tight font-medium sm:block", (past || e.phase === "cancelled") && "line-through opacity-50"]}
+                          style={`background:${mine ? c.dot : c.soft};color:${mine ? "#fff" : c.dot}`}
+                          title={`${e.start_time} ${e.name}${mine ? " · booked" : ""}`}
+                        >
+                          {e.start_time} {e.name}
+                        </a>
+                      );
+                    })}
+                    {list.length > 2 && <span class="hidden text-[0.65rem] text-wine-950/50 sm:block">+{list.length - 2} more</span>}
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )
+      }
+
+      {/* ---------------------------------------------------------------- WEEK */}
+      {
+        view === "week" && (
+          <ol class="mt-3 grid gap-1.5 sm:grid-cols-7">
+            {weekDays.map((d) => {
+              const list = byDay.get(d) ?? [];
+              const isToday = d === today;
+              const past = d < today;
+              return (
+                <li class:list={["flex gap-3 rounded-2xl p-2 sm:min-h-40 sm:flex-col sm:gap-2", isToday ? "bg-white ring-2 ring-wine-600" : "bg-cream-100/60 ring-1 ring-wine-600/8", past && "opacity-50"]}>
+                  <a href={link("day", d)} class="flex w-11 shrink-0 flex-col items-center leading-none sm:w-auto sm:flex-row sm:gap-1.5">
+                    <span class="text-[0.65rem] font-semibold tracking-widest text-wine-950/50 uppercase">{weekday(d)}</span>
+                    <span class:list={["font-display mt-1 grid size-8 place-items-center rounded-full text-lg font-bold sm:mt-0 sm:size-7 sm:text-base", isToday ? "bg-wine-600 text-cream-100" : "text-wine-900"]}>
+                      {Number(d.slice(8, 10))}
+                    </span>
+                  </a>
+                  <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+                    {list.length ? (
+                      list.map((e) => {
+                        const c = craftOf(e.craft);
+                        const mine = booked.has(e.id);
+                        return (
+                          <a
+                            href={bookable(e) ? `/reserve/${e.id}` : link("day", e.date)}
+                            class:list={["block rounded-xl border-l-4 px-2.5 py-1.5", e.phase === "cancelled" && "line-through opacity-60"]}
+                            style={`border-color:${c.dot};background:${c.soft}`}
+                          >
+                            <span class="block text-[0.7rem] font-semibold" style={`color:${c.dot}`}>
+                              {e.start_time}–{e.end_time}
+                            </span>
+                            <span class="block truncate text-sm font-semibold text-wine-950">{e.name}</span>
+                            <span class="block truncate text-[0.7rem] text-wine-950/60">{mine ? "✓ Booked" : `${priceOf(e)} · ${seatsText(e)}`}</span>
+                          </a>
+                        );
+                      })
+                    ) : (
+                      <span class="self-center text-xs text-wine-950/35 sm:self-auto">—</span>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        )
+      }
+
+      {/* ---------------------------------------------------------------- DAY */}
+      {
+        view === "day" && (
+          <div class="mt-4">
+            {dayEvents.length === 0 && (
+              <p class="mb-3 rounded-2xl bg-cream-100 px-4 py-3 text-sm text-wine-950/65">
+                No workshop on this day.
+                {nextUp && (
+                  <>
+                    {" "}
+                    Next one:{" "}
+                    <a href={link("day", nextUp.date)} class="font-medium text-wine-700 hover:underline">
+                      {nextUp.name}, {weekday(nextUp.date)} {dayMonth(nextUp.date)}
+                    </a>
+                  </>
+                )}
+              </p>
+            )}
+            <div class="relative" style={`height:${hours.length * HOUR_PX}px`}>
+              {hours.map((h, i) => (
+                <div class="absolute inset-x-0 flex items-start gap-2 border-t border-wine-600/10" style={`top:${i * HOUR_PX}px`} aria-hidden="true">
+                  <span class="-mt-2 w-11 bg-cream-50 pr-1 text-right text-[0.7rem] text-wine-950/45 tabular-nums">{String(h).padStart(2, "0")}:00</span>
+                </div>
+              ))}
+              {date === today && nowMin >= firstHour * 60 && nowMin <= lastHour * 60 && (
+                <div class="absolute right-0 left-12 z-10 h-0.5 bg-wine-600" style={`top:${((nowMin - firstHour * 60) / 60) * HOUR_PX}px`} aria-hidden="true">
+                  <span class="absolute -top-1 -left-1 size-2.5 rounded-full bg-wine-600" />
+                </div>
+              )}
+              {dayEvents.map((e, i) => {
+                const c = craftOf(e.craft);
+                const mine = booked.has(e.id);
+                const top = ((toMin(e.start_time) - firstHour * 60) / 60) * HOUR_PX;
+                const height = Math.max(48, ((toMin(e.end_time) - toMin(e.start_time)) / 60) * HOUR_PX - 4);
+                // Two sessions at the same time sit side by side.
+                const overlap = dayEvents.filter((o) => o.start_time < e.end_time && e.start_time < o.end_time);
+                const slot = overlap.indexOf(e);
+                const width = 100 / overlap.length;
+                return (
+                  <article
+                    class:list={["absolute overflow-hidden rounded-xl border-l-4 p-2.5 shadow-sm", e.phase === "cancelled" && "opacity-60"]}
+                    style={`top:${top + 2}px;height:${height}px;left:calc(3rem + (100% - 3rem) * ${(slot * width) / 100});width:calc((100% - 3rem) * ${width / 100} - 4px);border-color:${c.dot};background:${c.soft}`}
+                    data-i={i}
+                  >
+                    <p class="text-[0.7rem] font-semibold" style={`color:${c.dot}`}>
+                      {e.start_time}–{e.end_time} · {c.label}
+                    </p>
+                    <h3 class:list={["truncate font-semibold text-wine-950", e.phase === "cancelled" && "line-through"]}>{e.name}</h3>
+                    <p class="truncate text-xs text-wine-950/60">
+                      {priceOf(e)} · {seatsText(e)}
+                      {e.location ? ` · ${e.location}` : ""}
+                    </p>
+                    <div class="mt-1.5">
+                      {mine ? (
+                        <a href="/dashboard/bookings" class="inline-flex h-8 items-center gap-1 rounded-full bg-[#e7f6ee] px-3 text-xs font-semibold text-[#0f6b3d]">
+                          <PiCheckCircle className="size-4" aria-hidden="true" /> Booked
+                        </a>
+                      ) : bookable(e) ? (
+                        <a href={`/reserve/${e.id}`} class="inline-flex h-8 items-center gap-1 rounded-full bg-wine-600 px-3 text-xs font-semibold text-cream-100 hover:bg-wine-700">
+                          {e.phase === "open" ? "Reserve" : "Wait list"} <PiArrowRight className="size-3.5" aria-hidden="true" />
+                        </a>
+                      ) : null}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        )
+      }
+
+      {
+        crafts.length > 0 && view !== "day" && (
+          <ul class="mt-4 flex flex-wrap gap-x-4 gap-y-1 px-1 text-xs text-wine-950/60" aria-label="Legend">
+            {crafts.map((c) => (
+              <li class="flex items-center gap-1.5">
+                <span class="size-2.5 rounded-full" style={`background:${craftOf(c).dot}`} aria-hidden="true" />
+                {craftOf(c).label}
+              </li>
+            ))}
+            <li class="flex items-center gap-1.5">
+              <span class="size-2.5 rounded-full bg-wine-950" aria-hidden="true" /> Filled = you're booked
+            </li>
+          </ul>
+        )
+      }
+    </section>
+
+    <!-- the list (month and week) -->
+    {
+      view !== "day" && (
+        <section aria-labelledby="agenda-title">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="agenda-title" class="text-xs font-semibold tracking-[0.14em] text-wine-950/45 uppercase">
+              {agenda.length} workshop{agenda.length === 1 ? "" : "s"} {view === "week" ? "this week" : showsToday ? "left this month" : "this month"}
+            </h2>
+            {crafts.length > 1 && (
+              <div class="flex flex-wrap gap-1" role="group" aria-label="Filter by craft">
+                <button type="button" class="filter is-on" data-filter="all">
+                  All
+                </button>
+                {crafts.map((c) => (
+                  <button type="button" class="filter" data-filter={c}>
+                    {craftOf(c).label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {agenda.length ? (
+            <ul class="mt-2 divide-y divide-wine-600/10 overflow-hidden rounded-3xl bg-cream-50 ring-1 ring-wine-600/10">
+              {agenda.map((e) => {
+                const c = craftOf(e.craft);
+                const mine = booked.has(e.id);
+                return (
+                  <li class="flex items-center gap-3 px-4 py-3" data-craft={e.craft}>
+                    <a href={link("day", e.date)} class="grid size-12 shrink-0 place-items-center rounded-xl text-center leading-none" style={`background:${c.soft};color:${c.dot}`}>
+                      <span>
+                        <span class="font-display block text-lg font-bold">{Number(e.date.slice(8, 10))}</span>
+                        <span class="block text-[0.6rem] font-semibold tracking-widest uppercase">{weekday(e.date)}</span>
+                      </span>
+                    </a>
+                    <div class="min-w-0 flex-1">
+                      <p class:list={["truncate font-semibold text-wine-950", e.phase === "cancelled" && "line-through opacity-60"]}>{e.name}</p>
+                      <p class="flex flex-wrap items-center gap-x-3 text-xs text-wine-950/55">
+                        <span class="flex items-center gap-1">
+                          <PiClock className="size-3.5" aria-hidden="true" />
+                          {e.start_time}–{e.end_time}
+                        </span>
+                        {e.location && (
+                          <span class="flex min-w-0 items-center gap-1 truncate">
+                            <PiMapPin className="size-3.5 shrink-0" aria-hidden="true" />
+                            {e.location}
+                          </span>
+                        )}
+                      </p>
+                      <p class="mt-0.5 text-xs">
+                        <b class="font-semibold text-wine-800">{priceOf(e)}</b>
+                        <span class="text-wine-950/50"> · {seatsText(e)}</span>
+                      </p>
+                    </div>
+                    {mine ? (
+                      <a href="/dashboard/bookings" class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[#e7f6ee] px-3 text-sm font-medium text-[#0f6b3d]">
+                        <PiCheckCircle className="size-4" aria-hidden="true" /> <span class="hidden sm:inline">Booked</span>
+                      </a>
+                    ) : bookable(e) ? (
+                      <a
+                        href={`/reserve/${e.id}`}
+                        class:list={[
+                          "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-sm font-medium transition-colors",
+                          e.phase === "open" ? "bg-wine-600 text-cream-100 hover:bg-wine-700" : "border border-wine-600/40 text-wine-700 hover:bg-wine-100",
+                        ]}
+                      >
+                        {e.phase === "open" ? "Reserve" : "Wait list"}
+                      </a>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <div class="mt-2 rounded-3xl border-2 border-dashed border-wine-200 px-6 py-8 text-center">
+              <PiFlowerTulip className="mx-auto size-10 text-wine-300" aria-hidden="true" />
+              <p class="font-display mt-3 text-lg font-semibold text-wine-800">Nothing {view === "week" ? "this week" : "this month"}</p>
+              {nextUp ? (
+                <a href={link("day", nextUp.date)} class="mt-2 inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium text-wine-700 hover:bg-wine-100">
+                  Next: {nextUp.name}, {weekday(nextUp.date)} {dayMonth(nextUp.date)} <PiArrowRight className="size-4" aria-hidden="true" />
+                </a>
+              ) : (
+                <a href={link(view, nextDate)} class="mt-2 inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium text-wine-700 hover:bg-wine-100">
+                  Look ahead <PiArrowRight className="size-4" aria-hidden="true" />
+                </a>
+              )}
+            </div>
+          )}
+        </section>
+      )
+    }
+  </div>
+</MemberLayout>
+
+<style>
+  .filter {
+    height: 1.9rem;
+    padding: 0 0.75rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #7a1033;
+    background: transparent;
+    box-shadow: inset 0 0 0 1px rgb(177 2 61 / 0.2);
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease;
+  }
+
+  .filter.is-on {
+    background: #b1023d;
+    color: #fdf5e6;
+    box-shadow: none;
+  }
+</style>
+
+<script>
+  // Craft filter for the list (the calendar itself always shows everything).
+  const buttons = document.querySelectorAll<HTMLButtonElement>("[data-filter]");
+  buttons.forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const f = btn.dataset.filter;
+      buttons.forEach((b) => b.classList.toggle("is-on", b === btn));
+      document.querySelectorAll<HTMLElement>("[data-craft]").forEach((row) => {
+        // Inline !important: the row's Tailwind `flex` is important too, so `hidden` wouldn't win.
+        if (f !== "all" && row.dataset.craft !== f) row.style.setProperty("display", "none", "important");
+        else row.style.removeProperty("display");
+      });
+    }),
+  );
+</script>

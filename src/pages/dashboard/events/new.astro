@@ -1,0 +1,81 @@
+---
+import StudioPage from "../../../layouts/StudioPage.astro";
+import EventForm from "../../../components/admin/EventForm.astro";
+import { todayISO } from "../../../lib/content";
+import { locations, saveEvent, type EventRow } from "../../../lib/bookings";
+import { eventFromForm, withFlash } from "../../../lib/adminActions";
+import { FormError } from "../../../lib/forms";
+import { UploadError } from "../../../lib/images";
+import { getWorkshop, workshops as listWorkshops } from "../../../lib/workshops";
+
+let error = "";
+let values: Partial<EventRow> = {
+  capacity: 12,
+  held_seats: 0,
+  price: 250,
+  tone: "blush",
+  status: "draft",
+  start_time: "14:00",
+  end_time: "16:00",
+  date: todayISO(),
+  craft: "Crochet",
+  level: "Beginner",
+};
+
+// Planned from a format (?workshop=3): start from its details.
+const fromWorkshop = Number(Astro.url.searchParams.get("workshop")) || null;
+if (fromWorkshop) {
+  const w = await getWorkshop(fromWorkshop);
+  if (w) {
+    const end = new Date(Date.UTC(2000, 0, 1, 14, 0) + w.duration_min * 60_000).toISOString().slice(11, 16);
+    values = {
+      ...values,
+      workshop_id: w.id,
+      name: w.title,
+      craft: w.craft,
+      level: w.level,
+      price: w.price,
+      capacity: w.capacity,
+      blurb: w.summary,
+      image: w.image,
+      alt: w.alt,
+      end_time: end,
+    };
+  }
+}
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  try {
+    const input = await eventFromForm(form);
+    // No photo chosen: use the format's.
+    if (!input.image && input.workshop_id) {
+      const w = await getWorkshop(input.workshop_id);
+      if (w?.image) {
+        input.image = w.image;
+        input.alt = input.alt || w.alt;
+      }
+    }
+    const id = await saveEvent(null, input);
+    return Astro.redirect(withFlash(`/dashboard/events/${id}`, { saved: "Event created. Now it's ready for guests." }));
+  } catch (e) {
+    if (!(e instanceof FormError || e instanceof UploadError)) throw e;
+    error = e.message;
+    // Keep what she typed.
+    values = Object.fromEntries([...form.entries()].filter(([, v]) => typeof v === "string")) as Partial<EventRow>;
+    values.is_new = form.get("is_new") === "on" ? 1 : 0;
+    values.location_id = Number(form.get("location_id")) || null;
+    values.workshop_id = Number(form.get("workshop_id")) || null;
+  }
+}
+const activeLocations = await locations({ includeInactive: false });
+const formats = await listWorkshops();
+---
+
+<StudioPage title="New session" intro="Plan it from a workshop format, start as a draft, and switch it to Open when you are ready for reservations.">
+  <a class="back-link" href="/dashboard/events">← All events</a>
+  {error && <p class="flash flash--err" role="alert">{error}</p>}
+  <section class="panel">
+    <EventForm values={values} locations={activeLocations} workshops={formats} submitLabel="Create session" cancelHref="/dashboard/events" />
+  </section>
+</StudioPage>

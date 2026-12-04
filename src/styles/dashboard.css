@@ -1,0 +1,149 @@
+/* ==========================================================================
+   the girlies club — member & admin area (Tailwind v4, no preflight)
+
+   The dashboard pages still load global.css as their reset and for the
+   existing page content. Here we add:
+     1. Tailwind theme + utilities WITHOUT preflight, marked important so
+        they win over global.css's unlayered element rules (button, a, h1…)
+        on the new shell markup.
+     2. The shared brand tokens (theme.css).
+     3. Re-pointed legacy tokens, so every existing dashboard/admin page picks
+        up the new type and the logo palette without being rewritten.
+   ========================================================================== */
+
+@layer theme, base, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) important;
+
+@import "./theme.css";
+
+/* The one piece of Tailwind's reset the new markup needs: borders start at
+   zero width, so `border-l-2 border-dashed` draws one side, not four. It sits
+   in the base layer, so every border global.css or a page sets still wins. */
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-width: 0;
+    border-style: solid;
+    border-color: currentColor;
+  }
+}
+
+/* --- legacy tokens → brand palette (unlayered, loaded after global.css) --- */
+:root {
+  --font-display: "Fraunces Variable", Georgia, serif;
+  --font-body: "Poppins", "Century Gothic", system-ui, sans-serif;
+
+  /* the old pastel accents, folded into the burgundy family */
+  --lime: #f6c6d4;
+  --lime-bright: #ec97b0;
+  --peri: #ec97b0;
+  --peri-soft: #fbe3ea;
+  --butter: #f8eacd;
+  --amber: #e9b860;
+  --amber-soft: #fdf5e6;
+  --mint: #fbe3ea;
+  --orange: #c42a5b;
+  --cream: #fdf5e6;
+
+  /* soft burgundy hairlines instead of black ink outlines */
+  --ink: #2c000e;
+  --edge: 1.5px solid color-mix(in srgb, #b1023d 16%, transparent);
+  --lift: 0 1px 0 color-mix(in srgb, #b1023d 12%, transparent);
+  --float: 0 24px 50px -30px rgba(77, 1, 25, 0.45);
+  --card-bg: #fffbf4;
+  --card-bg-warm: #fdf5e6;
+  --page-wash: #fdf5e6;
+}
+
+/* Headings in the existing pages: soft serif, sentence case. */
+body.dash-shell h1,
+body.dash-shell h2,
+body.dash-shell h3,
+body.dash-shell h4,
+body.dash-shell .display {
+  text-transform: none;
+  letter-spacing: -0.01em;
+  line-height: 1.05;
+  font-variation-settings: "SOFT" 100, "WONK" 0;
+}
+
+body.dash-shell {
+  background: #fdf5e6;
+  color: #2c000e;
+}
+
+/* Small uppercase labels (eyebrows, chips) read better in Poppins than in the
+   display serif. Scoped page styles are overridden by the extra specificity. */
+body.dash-shell [class*="eyebrow"],
+body.dash-shell [class*="-label"],
+body.dash-shell [class*="__label"],
+body.dash-shell [class*="__lbl"],
+body.dash-shell .gc-chip,
+body.dash-shell .gc-eyebrow {
+  font-family: var(--font-body);
+  font-variation-settings: normal;
+  letter-spacing: 0.16em;
+}
+
+/* --- collapsible sidebar (desktop) -----------------------------------------
+   <html class="dash-collapsed"> is set before paint from localStorage (see
+   DashHead) and toggled by the button at the top of the sidebar. The
+   Tailwind utilities are important and layered, so these overrides live in
+   the same layer and win on specificity. */
+@layer utilities {
+  @media (min-width: 1024px) {
+    [data-dash-grid] {
+      transition: grid-template-columns 0.25s var(--ease-soft, ease);
+    }
+
+    .dash-collapsed [data-dash-grid] {
+      grid-template-columns: 76px minmax(0, 1fr) !important;
+    }
+
+    .dash-collapsed [data-dash-sidebar] {
+      width: 76px !important;
+    }
+
+    .dash-collapsed [data-collapse-hide] {
+      display: none !important;
+    }
+
+    .dash-collapsed [data-dash-brand] {
+      flex-direction: column !important;
+      justify-content: center !important;
+      gap: 0.5rem !important;
+      height: auto !important;
+      padding: 1rem 0 0.75rem !important;
+    }
+
+    .dash-collapsed [data-dash-sidebar] nav {
+      scrollbar-width: none;
+    }
+
+    .dash-collapsed [data-nav-link] {
+      justify-content: center !important;
+      padding-inline: 0 !important;
+    }
+
+    .dash-collapsed [data-nav-badge] {
+      position: absolute;
+      top: 2px;
+      right: 8px;
+      height: 1rem !important;
+      min-width: 1rem !important;
+      padding-inline: 0.25rem !important;
+      font-size: 0.6rem !important;
+    }
+
+    .dash-collapsed [data-dash-collapse] svg {
+      transform: rotate(180deg);
+    }
+  }
+
+  [data-dash-collapse] svg {
+    transition: transform 0.25s var(--ease-soft, ease);
+  }
+}

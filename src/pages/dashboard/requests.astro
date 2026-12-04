@@ -1,0 +1,215 @@
+---
+/**
+ * Private events pipeline: every "on se déplace" request, from first message
+ * to quote, deposit and the private session on the calendar.
+ */
+import { PiCalendarPlus, PiChatCircleDots, PiConfetti, PiEnvelopeSimple, PiMapPin, PiPhone, PiUsersThree } from "react-icons/pi";
+import StudioPage from "../../layouts/StudioPage.astro";
+import { whatsappLink } from "../../lib/bookings";
+import { instagramUrl } from "../../lib/content";
+import { FormError, back, date, int, oneOf, text, time } from "../../lib/forms";
+import { price } from "../../data/site";
+import {
+  REQUEST_STATUS,
+  REQUEST_STATUS_KEYS,
+  VENUES,
+  getRequest,
+  listRequests,
+  makeSession,
+  requestCounts,
+  updateRequest,
+  type RequestStatus,
+} from "../../lib/requests";
+import { shortDay, ui } from "../../lib/ui";
+
+const PAGE = "/dashboard/requests";
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const id = int(form, "id");
+  const intent = String(form.get("intent") ?? "");
+  const to = `${PAGE}?id=${id}`;
+  if (!(await getRequest(id))) return Astro.redirect(back(PAGE, { error: "That request doesn't exist any more." }));
+  try {
+    if (intent === "update") {
+      const quote = int(form, "quote", { min: 0, max: 1_000_000 });
+      await updateRequest(id, {
+        status: oneOf(form, "status", REQUEST_STATUS_KEYS, "new"),
+        quote: quote || null,
+        deposit: int(form, "deposit", { min: 0, max: 1_000_000 }),
+        admin_notes: text(form, "admin_notes", { max: 3000 }),
+      });
+      return Astro.redirect(back(to, { saved: "Request updated." }));
+    }
+    if (intent === "session") {
+      const start = time(form, "start_time");
+      const end = time(form, "end_time");
+      if (end <= start) throw new FormError("The end time has to be after the start time.");
+      const eventId = await makeSession(id, { date: date(form, "date"), start_time: start, end_time: end });
+      return Astro.redirect(back(`/dashboard/events/${eventId}`, { saved: "Private session created. It's hidden from the public calendar." }));
+    }
+  } catch (e) {
+    if (e instanceof FormError) return Astro.redirect(back(to, { error: e.message }));
+    throw e;
+  }
+  return Astro.redirect(PAGE);
+}
+
+const params = Astro.url.searchParams;
+const tabParam = params.get("status") ?? "open";
+const tab = (tabParam === "all" || tabParam === "open" || REQUEST_STATUS_KEYS.includes(tabParam as RequestStatus) ? tabParam : "open") as RequestStatus | "open" | "all";
+const selectedId = Number(params.get("id")) || null;
+const [list, counts, selected] = await Promise.all([listRequests({ status: tab }), requestCounts(), selectedId ? getRequest(selectedId) : Promise.resolve(undefined)]);
+const openCount = counts.new + counts.contacted + counts.quoted + counts.booked;
+const pipeline = list.filter((r) => r.status !== "declined" && r.status !== "done").reduce((n, r) => n + (r.quote ?? 0), 0);
+const tabs: { key: string; label: string; n?: number }[] = [
+  { key: "open", label: "In progress", n: openCount },
+  ...REQUEST_STATUS_KEYS.map((k) => ({ key: k, label: REQUEST_STATUS[k].label, n: counts[k] })),
+  { key: "all", label: "All" },
+];
+const link = (key: string) => (key === "open" ? PAGE : `${PAGE}?status=${key}`);
+---
+
+<StudioPage title="Private events" intro="Birthdays, EVJF, baby showers and team days. Reply, quote, take the deposit, then turn the request into a private session.">
+  <!-- numbers -->
+  <ul class="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <li class="grain rounded-3xl bg-wine-600 p-5 text-cream-100">
+      <p class="font-display text-3xl font-bold tabular-nums">{counts.new}</p>
+      <p class="text-sm">New, waiting for a reply</p>
+    </li>
+    <li class={ui.panel}>
+      <p class="font-display text-3xl font-bold text-wine-800 tabular-nums">{counts.quoted}</p>
+      <p class="text-sm text-wine-950/65">Quotes sent</p>
+    </li>
+    <li class={ui.panel}>
+      <p class="font-display text-3xl font-bold text-wine-800 tabular-nums">{counts.booked}</p>
+      <p class="text-sm text-wine-950/65">Booked parties</p>
+    </li>
+    <li class={ui.panel}>
+      <p class="font-display text-3xl font-bold text-wine-800 tabular-nums">{price(pipeline)}</p>
+      <p class="text-sm text-wine-950/65">In quotes on this list</p>
+    </li>
+  </ul>
+
+  <nav class="mb-6 flex flex-wrap gap-2" aria-label="Filter requests">
+    {
+      tabs.map((t) => (
+        <a href={link(t.key)} class={ui.tab} aria-current={tab === t.key ? "page" : undefined}>
+          {t.label}
+          {typeof t.n === "number" && <span class="tabular-nums opacity-60">{t.n}</span>}
+        </a>
+      ))
+    }
+  </nav>
+
+  <div class:list={["grid grid-cols-1 gap-6", selected && "xl:grid-cols-[1fr_1fr]"]}>
+    <!-- list -->
+    <section>
+      {
+        list.length ? (
+          <ul class="space-y-3">
+            {list.map((r) => {
+              const st = REQUEST_STATUS[r.status];
+              return (
+                <li>
+                  <a
+                    href={`${PAGE}?${tab !== "open" ? `status=${tab}&` : ""}id=${r.id}`}
+                    class:list={[
+                      "block rounded-3xl bg-cream-50 p-5 ring-1 transition-shadow hover:shadow-[0_20px_40px_-28px] hover:shadow-wine-900/40",
+                      selected?.id === r.id ? "ring-2 ring-wine-600" : "ring-wine-600/10",
+                    ]}
+                  >
+                    <span class="flex flex-wrap items-center justify-between gap-2">
+                      <span class="flex items-center gap-2 font-semibold text-wine-900">
+                        <PiConfetti className="size-5 text-wine-500" aria-hidden="true" /> {r.occasion} · {r.name}
+                      </span>
+                      <span class={ui.chip} style={`background:${st.soft};color:${st.color}`}>{st.label}</span>
+                    </span>
+                    <span class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-wine-950/60">
+                      <span class="flex items-center gap-1.5"><PiUsersThree className="size-4" aria-hidden="true" />{r.guests} guests</span>
+                      {r.preferred_date && <span>{shortDay(r.preferred_date)}</span>}
+                      <span class="flex items-center gap-1.5"><PiMapPin className="size-4" aria-hidden="true" />{VENUES[r.venue] ?? r.venue}{r.area && ` · ${r.area}`}</span>
+                      {r.workshop_title && <span>{r.workshop_title}</span>}
+                      {r.quote && <span class="font-medium text-wine-700">{price(r.quote)}</span>}
+                    </span>
+                    <span class="mt-1 block text-xs text-wine-950/40">{r.code} · received {shortDay(r.created_at)}</span>
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p class={ui.empty}>No requests here. Requests from the website and from members' dashboards land in this list.</p>
+        )
+      }
+    </section>
+
+    <!-- detail -->
+    {
+      selected && (
+        <section class={`${ui.panel} self-start xl:sticky xl:top-24`}>
+          <p class={ui.eyebrow}>{selected.code}</p>
+          <h2 class={ui.h2}>{selected.occasion} for {selected.name}</h2>
+          <dl class="mt-4 grid grid-cols-2 gap-3 text-sm">
+            <div class="rounded-2xl bg-wine-50 p-3"><dt class="text-xs text-wine-950/50">Guests</dt><dd class="font-semibold">{selected.guests}</dd></div>
+            <div class="rounded-2xl bg-wine-50 p-3"><dt class="text-xs text-wine-950/50">Preferred date</dt><dd class="font-semibold">{selected.preferred_date ? shortDay(selected.preferred_date) : "Flexible"}</dd></div>
+            <div class="rounded-2xl bg-wine-50 p-3"><dt class="text-xs text-wine-950/50">Where</dt><dd class="font-semibold">{VENUES[selected.venue] ?? selected.venue}{selected.area && ` · ${selected.area}`}</dd></div>
+            <div class="rounded-2xl bg-wine-50 p-3"><dt class="text-xs text-wine-950/50">Workshop</dt><dd class="font-semibold">{selected.workshop_title ?? "Help her choose"}</dd></div>
+          </dl>
+          {selected.message && <p class="mt-4 rounded-2xl bg-cream-100 p-4 text-sm whitespace-pre-line text-wine-950/80">“{selected.message}”</p>}
+
+          <div class="mt-4 flex flex-wrap gap-2">
+            {whatsappLink(selected.phone) && (
+              <a href={whatsappLink(selected.phone)!} target="_blank" rel="noopener" class={ui.btnGhostSm}><PiPhone className="size-4" aria-hidden="true" /> WhatsApp {selected.phone}</a>
+            )}
+            {selected.instagram && (
+              <a href={instagramUrl(selected.instagram)} target="_blank" rel="noopener" class={ui.btnGhostSm}><PiChatCircleDots className="size-4" aria-hidden="true" /> @{selected.instagram}</a>
+            )}
+            {selected.email && (
+              <a href={`mailto:${selected.email}`} class={ui.btnGhostSm}><PiEnvelopeSimple className="size-4" aria-hidden="true" /> {selected.email}</a>
+            )}
+          </div>
+
+          <form method="post" class="mt-6 space-y-4 border-t border-wine-600/10 pt-6">
+            <input type="hidden" name="id" value={selected.id} />
+            <div class="grid gap-4 sm:grid-cols-3">
+              <label class={ui.label}>
+                Status
+                <select name="status" class={ui.input}>
+                  {REQUEST_STATUS_KEYS.map((k) => <option value={k} selected={selected.status === k}>{REQUEST_STATUS[k].label}</option>)}
+                </select>
+              </label>
+              <label class={ui.label}>Quote (DH, whole group) <input type="number" name="quote" min="0" value={selected.quote ?? ""} class={ui.input} /></label>
+              <label class={ui.label}>Deposit received (DH) <input type="number" name="deposit" min="0" value={selected.deposit} class={ui.input} /></label>
+            </div>
+            <label class={ui.label}>
+              Team notes <span class={ui.hint}>Only the team sees these.</span>
+              <textarea name="admin_notes" maxlength="3000" class={ui.textarea}>{selected.admin_notes}</textarea>
+            </label>
+            <button class={ui.btn} name="intent" value="update">Save</button>
+          </form>
+
+          <div class="mt-6 border-t border-wine-600/10 pt-6">
+            {selected.event_id ? (
+              <a href={`/dashboard/events/${selected.event_id}`} class={ui.btnGhost}>
+                <PiCalendarPlus className="size-4" aria-hidden="true" /> Open the private session ({shortDay(selected.event_date)})
+              </a>
+            ) : (
+              <form method="post" class="space-y-3">
+                <input type="hidden" name="id" value={selected.id} />
+                <p class="text-sm font-semibold text-wine-900">Turn it into a private session</p>
+                <p class="text-xs text-wine-950/55">Creates a hidden session sized for her group, priced from the quote, and marks the request booked.</p>
+                <div class="grid gap-3 sm:grid-cols-3">
+                  <label class={ui.label}>Date <input type="date" name="date" required value={selected.preferred_date ?? ""} class={ui.input} /></label>
+                  <label class={ui.label}>Start <input type="time" name="start_time" required value="15:00" class={ui.input} /></label>
+                  <label class={ui.label}>End <input type="time" name="end_time" required value="17:00" class={ui.input} /></label>
+                </div>
+                <button class={ui.btn} name="intent" value="session"><PiCalendarPlus className="size-4" aria-hidden="true" /> Create private session</button>
+              </form>
+            )}
+          </div>
+        </section>
+      )
+    }
+  </div>
+</StudioPage>

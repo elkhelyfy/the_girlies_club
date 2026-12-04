@@ -1,13 +1,16 @@
 import type { ImageMetadata } from "astro";
-import { getStore } from "@netlify/blobs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { get } from "./db";
 import { library } from "./assets";
+
+const UPLOAD_DIR = join(process.cwd(), "data", "uploads");
 
 /**
  * An image reference stored in the database:
  *   asset:<key>  — a photo bundled with the site (lib/assets.ts)
- *   media:<id>   — a photo uploaded through /admin; the row is in the database,
- *                  the bytes in the "media" Netlify Blobs store under the same id
+ *   media:<id>   — a photo uploaded through /dashboard; the row is in the database,
+ *                  the bytes saved locally under data/uploads under the same id
  */
 export type ResolvedImage =
   | { kind: "asset"; image: ImageMetadata }
@@ -44,16 +47,20 @@ export async function storeUpload(file: File): Promise<string> {
   const mime = sniff(bytes);
   if (!mime) throw new UploadError("Only JPEG, PNG or WebP photos can be uploaded.");
   const row = await get<{ id: number }>("INSERT INTO media (mime) VALUES (?) RETURNING id", [mime]);
-  await media().set(String(row!.id), bytes.buffer as ArrayBuffer, { metadata: { mime } });
+  await mkdir(UPLOAD_DIR, { recursive: true });
+  await writeFile(join(UPLOAD_DIR, String(row!.id)), bytes);
   return `media:${row!.id}`;
 }
 
-const media = () => getStore("media");
-
-export async function getMedia(id: number): Promise<{ mime: string; bytes: ArrayBuffer } | undefined> {
-  const blob = await media().getWithMetadata(String(id), { type: "arrayBuffer" });
-  if (!blob) return undefined;
-  return { mime: String(blob.metadata.mime ?? "application/octet-stream"), bytes: blob.data };
+export async function getMedia(id: number): Promise<{ mime: string; bytes: Uint8Array } | undefined> {
+  const row = await get<{ mime: string }>("SELECT mime FROM media WHERE id = ?", [id]);
+  if (!row) return undefined;
+  try {
+    const bytes = await readFile(join(UPLOAD_DIR, String(id)));
+    return { mime: row.mime, bytes };
+  } catch {
+    return undefined;
+  }
 }
 
 /**

@@ -1,0 +1,313 @@
+---
+/**
+ * My bookings: the next workshop as a ticket with its QR code (shown at the
+ * door, it fills a loyalty circle), then every other booking as one compact
+ * row. Past and cancelled bookings live in their own tab.
+ */
+import {
+  PiArrowRight,
+  PiCalendarPlus,
+  PiCameraPlus,
+  PiCheckCircle,
+  PiClock,
+  PiCopySimple,
+  PiFlowerTulip,
+  PiMapPin,
+  PiQrCode,
+  PiUsersThree,
+  PiWarningCircle,
+  PiX,
+} from "react-icons/pi";
+import MemberLayout from "../../layouts/MemberLayout.astro";
+import Pass from "../../components/member/Pass.astro";
+import { cancelUserReservation, getUserReservations, isUpcomingLive, memberStatus } from "../../lib/userAuth";
+import { guestsFor } from "../../lib/bookings";
+import { dayMonth, weekday } from "../../lib/dates";
+import { price } from "../../data/site";
+import { todayISO } from "../../lib/content";
+
+const user = Astro.locals.user;
+if (!user) {
+  return Astro.redirect("/login?next=/dashboard/bookings");
+}
+
+// Cancelling one of my own seats (a plain form post, so it works without JavaScript).
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const result = await cancelUserReservation(user.id, Number(form.get("reservation_id")));
+  const target = new URL("/dashboard/bookings", Astro.url);
+  target.searchParams.set(result.ok ? "cancelled" : "error", result.ok ? "1" : (result.error ?? "We couldn't cancel that booking."));
+  return Astro.redirect(target.pathname + target.search, 303);
+}
+
+const flash = {
+  cancelled: Astro.url.searchParams.get("cancelled") === "1",
+  error: (Astro.url.searchParams.get("error") ?? "").slice(0, 200),
+};
+const view = Astro.url.searchParams.get("view") === "past" ? "past" : "upcoming";
+
+const reservations = await getUserReservations(user.id);
+const guests = await guestsFor(reservations.map((r) => r.id));
+
+const today = todayISO();
+const upcoming = reservations
+  .filter((r) => isUpcomingLive(r, today))
+  .sort((a, b) => a.date.localeCompare(b.date) || a.start_time.localeCompare(b.start_time));
+const past = reservations
+  .filter((r) => !isUpcomingLive(r, today))
+  .sort((a, b) => b.date.localeCompare(a.date) || b.start_time.localeCompare(a.start_time));
+
+const [next, ...later] = upcoming;
+const list = view === "past" ? past : later;
+
+// Crafts are stored in French; show them in English.
+const CRAFT_LABELS: Record<string, string> = { Peinture: "Painting", Poterie: "Pottery" };
+const craftLabel = (craft: string) => CRAFT_LABELS[craft] ?? craft;
+const dayNum = (iso: string) => String(Number(iso.slice(8, 10)));
+const month = (iso: string) => dayMonth(iso).split(" ")[1] ?? "";
+const who = (id: number) => {
+  const g = guests.get(id) ?? [];
+  return g.length > 1 ? `You + ${g.slice(1).map((x) => x.name.split(/\s+/)[0]).join(", ")}` : "";
+};
+const tab =
+  "inline-flex h-10 items-center gap-2 rounded-full px-4 text-sm font-medium transition-colors aria-[current=page]:bg-wine-600 aria-[current=page]:text-cream-100";
+---
+
+<MemberLayout title="My bookings" description="Your workshop bookings, their QR passes and a file to add them to your calendar.">
+  <div>
+    <header class="flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <p class="font-script text-2xl text-wine-500">my seats</p>
+        <h1 class="font-display text-4xl leading-tight font-bold text-wine-800 sm:text-5xl">My bookings</h1>
+      </div>
+    </header>
+
+    {
+      flash.cancelled && (
+        <p class="mt-5 flex items-center gap-2 rounded-2xl bg-[#e7f6ee] px-4 py-3 text-sm font-medium text-[#0f6b3d]" role="status">
+          <PiCheckCircle className="size-5" aria-hidden="true" /> Your booking is cancelled. The seat goes back to another girlie.
+        </p>
+      )
+    }
+    {
+      flash.error && (
+        <p class="mt-5 flex items-center gap-2 rounded-2xl bg-wine-50 px-4 py-3 text-sm font-medium text-wine-800" role="alert">
+          <PiWarningCircle className="size-5" aria-hidden="true" /> {flash.error}
+        </p>
+      )
+    }
+
+    <!-- tabs -->
+    <nav class="mt-6 inline-flex gap-1 rounded-full bg-cream-50 p-1 ring-1 ring-wine-600/10" aria-label="My bookings">
+      <a href="/dashboard/bookings" class={`${tab} text-wine-800 hover:bg-wine-50`} aria-current={view === "upcoming" ? "page" : undefined}>
+        Coming up <span class="rounded-full bg-wine-600/10 px-1.5 text-xs tabular-nums">{upcoming.length}</span>
+      </a>
+      <a href="/dashboard/bookings?view=past" class={`${tab} text-wine-800 hover:bg-wine-50`} aria-current={view === "past" ? "page" : undefined}>
+        Past & cancelled <span class="rounded-full bg-wine-600/10 px-1.5 text-xs tabular-nums">{past.length}</span>
+      </a>
+    </nav>
+
+    <!-- next up: the ticket to show at the door -->
+    {
+      view === "upcoming" && next && (
+        <section class="mt-6" aria-labelledby="next-title">
+          <h2 id="next-title" class="text-xs font-semibold tracking-[0.14em] text-wine-950/45 uppercase">
+            Next up
+          </h2>
+          <div class="mt-2 overflow-hidden rounded-3xl bg-cream-50 ring-1 ring-wine-600/10">
+            <div class="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:p-6">
+              <div class="grid size-16 shrink-0 place-items-center rounded-2xl bg-wine-600 text-center leading-none text-cream-100">
+                <span>
+                  <span class="block text-[0.65rem] font-semibold tracking-widest uppercase opacity-80">{weekday(next.date)}</span>
+                  <span class="font-display block text-2xl font-bold">{dayNum(next.date)}</span>
+                  <span class="block text-[0.65rem] font-semibold tracking-widest uppercase opacity-80">{month(next.date)}</span>
+                </span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h3 class="font-display text-2xl font-bold text-wine-800">{next.event_name}</h3>
+                  <span class="rounded-full px-2.5 py-0.5 text-xs font-semibold" style={`background:${memberStatus(next.status).soft};color:${memberStatus(next.status).color}`}>
+                    {memberStatus(next.status).label}
+                  </span>
+                </div>
+                <ul class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-sm text-wine-950/65">
+                  <li class="flex items-center gap-1.5">
+                    <PiClock className="size-4 text-wine-500" aria-hidden="true" />
+                    {next.start_time}–{next.end_time}
+                  </li>
+                  {next.location_name && (
+                    <li class="flex items-center gap-1.5">
+                      <PiMapPin className="size-4 text-wine-500" aria-hidden="true" />
+                      {next.location_name}
+                    </li>
+                  )}
+                  <li class="flex items-center gap-1.5">
+                    <PiUsersThree className="size-4 text-wine-500" aria-hidden="true" />
+                    {who(next.id) || `${next.seats} ${next.seats === 1 ? "seat" : "seats"}`}
+                  </li>
+                </ul>
+                <p class="mt-2 font-display text-xl font-bold text-wine-800 tabular-nums">{price(next.amount)}</p>
+              </div>
+            </div>
+
+            {
+              next.status !== "waitlist" && (
+                <div class="border-t border-dashed border-wine-600/15 bg-wine-50/50 p-4 sm:p-5">
+                  <Pass code={next.code} eyebrow="Show this at the door" title={next.event_name} details={[`${weekday(next.date)} ${dayMonth(next.date)} · ${next.start_time}`, craftLabel(next.craft)]} />
+                </div>
+              )
+            }
+
+            <div class="flex flex-wrap items-center gap-2 border-t border-wine-600/10 px-5 py-3 sm:px-6">
+              {next.status !== "waitlist" && (
+                <a href={`/calendar/${next.event_id}.ics`} download class="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-wine-700 hover:bg-wine-100">
+                  <PiCalendarPlus className="size-4" aria-hidden="true" /> Add to calendar
+                </a>
+              )}
+              <button type="button" class="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-wine-700 hover:bg-wine-100" data-copy={next.code}>
+                <PiCopySimple className="size-4" aria-hidden="true" /> <span data-copy-label>Copy code</span>
+              </button>
+              <form method="post" class="ml-auto" data-confirm={`Cancel your seat at “${next.event_name}”?`}>
+                <input type="hidden" name="reservation_id" value={next.id} />
+                <button class="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-[#b42318] hover:bg-[#b42318]/10">
+                  <PiX className="size-4" aria-hidden="true" /> Cancel
+                </button>
+              </form>
+            </div>
+          </div>
+        </section>
+      )
+    }
+
+    <!-- everything else, one row each -->
+    {
+      list.length > 0 && (
+        <section class="mt-6" aria-labelledby="list-title">
+          <h2 id="list-title" class="text-xs font-semibold tracking-[0.14em] text-wine-950/45 uppercase">
+            {view === "past" ? "History" : "Later"}
+          </h2>
+          <ul class="mt-2 divide-y divide-wine-600/10 overflow-hidden rounded-3xl bg-cream-50 ring-1 ring-wine-600/10">
+            {list.map((r) => {
+              const s = memberStatus(r.status);
+              const live = view === "upcoming";
+              return (
+                <li class:list={["flex items-center gap-3 px-4 py-3 sm:gap-4 sm:px-5", !live && "opacity-80"]}>
+                  <div class:list={["grid size-12 shrink-0 place-items-center rounded-xl text-center leading-none", live ? "bg-wine-100 text-wine-800" : "bg-wine-950/5 text-wine-950/60"]}>
+                    <span>
+                      <span class="font-display block text-lg font-bold">{dayNum(r.date)}</span>
+                      <span class="block text-[0.6rem] font-semibold tracking-widest uppercase">{month(r.date)}</span>
+                    </span>
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <p class="truncate font-semibold text-wine-950">{r.event_name}</p>
+                    <p class="truncate text-xs text-wine-950/55">
+                      {weekday(r.date)} · {r.start_time}
+                      {r.location_name ? ` · ${r.location_name}` : ""}
+                      {who(r.id) ? ` · ${who(r.id)}` : r.seats > 1 ? ` · ${r.seats} seats` : ""}
+                    </p>
+                  </div>
+                  <span class="hidden shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold sm:inline" style={`background:${s.soft};color:${s.color}`}>
+                    {s.label}
+                  </span>
+                  <span class="w-20 shrink-0 text-right font-semibold text-wine-800 tabular-nums">{price(r.amount)}</span>
+                  {!live && r.status === "attended" && (
+                    <a href={`/dashboard/journey#event-${r.event_id}`} class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-wine-700 hover:bg-wine-100" title="Share a photo or a review">
+                      <PiCameraPlus className="size-4" aria-hidden="true" /> <span class="hidden sm:inline">Share</span>
+                    </a>
+                  )}
+                  {live && (
+                    <div class="flex shrink-0 items-center">
+                      {r.status !== "waitlist" && (
+                        <button type="button" class="grid size-9 place-items-center rounded-full text-wine-700 hover:bg-wine-100" data-open-qr={`qr-${r.id}`} title="Show my QR pass">
+                          <PiQrCode className="size-5" aria-hidden="true" />
+                          <span class="sr-only">Show the QR pass for {r.event_name}</span>
+                        </button>
+                      )}
+                      {r.status !== "waitlist" && (
+                        <a href={`/calendar/${r.event_id}.ics`} download class="grid size-9 place-items-center rounded-full text-wine-700 hover:bg-wine-100" title="Add to calendar">
+                          <PiCalendarPlus className="size-5" aria-hidden="true" />
+                          <span class="sr-only">Add {r.event_name} to my calendar</span>
+                        </a>
+                      )}
+                      <form method="post" data-confirm={`Cancel your seat at “${r.event_name}”?`}>
+                        <input type="hidden" name="reservation_id" value={r.id} />
+                        <button class="grid size-9 place-items-center rounded-full text-[#b42318] hover:bg-[#b42318]/10" title="Cancel my seat">
+                          <PiX className="size-5" aria-hidden="true" />
+                          <span class="sr-only">Cancel my seat at {r.event_name}</span>
+                        </button>
+                      </form>
+                      <dialog id={`qr-${r.id}`} class="qr-dialog m-auto w-[min(440px,calc(100vw-2rem))] rounded-3xl border-0 bg-cream-100 p-4 shadow-2xl" aria-label={`QR pass for ${r.event_name}`}>
+                        <Pass code={r.code} eyebrow="Show this at the door" title={r.event_name} details={[`${weekday(r.date)} ${dayMonth(r.date)} · ${r.start_time}`]} />
+                        <form method="dialog" class="mt-3 text-center">
+                          <button class="inline-flex h-10 items-center rounded-full px-5 text-sm font-medium text-wine-700 hover:bg-wine-100">Close</button>
+                        </form>
+                      </dialog>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )
+    }
+
+    {
+      ((view === "upcoming" && !next) || (view === "past" && past.length === 0)) && (
+        <div class="mt-6 rounded-3xl border-2 border-dashed border-wine-200 px-6 py-12 text-center">
+          <PiFlowerTulip className="mx-auto size-12 text-wine-300" aria-hidden="true" />
+          <p class="font-display mt-3 text-xl font-semibold text-wine-800">{view === "past" ? "No history yet" : "Nothing booked yet"}</p>
+          <p class="mt-1 text-sm text-wine-950/60">
+            {view === "past" ? "Workshops you've been to will show up here." : "The next dates are on the calendar."}
+          </p>
+          {view === "upcoming" && (
+            <a href="/dashboard/calendar" class="mt-5 inline-flex h-10 items-center gap-2 rounded-full bg-wine-600 px-5 text-sm font-medium text-cream-100 hover:bg-wine-700">
+              Open the calendar <PiArrowRight className="size-4" aria-hidden="true" />
+            </a>
+          )}
+        </div>
+      )
+    }
+  </div>
+</MemberLayout>
+
+<style is:global>
+  .qr-dialog::backdrop {
+    background: rgb(44 0 14 / 0.5);
+    backdrop-filter: blur(3px);
+  }
+</style>
+
+<script>
+  document.addEventListener("click", async (event) => {
+    const target = event.target as Element;
+    const opener = target.closest<HTMLElement>("[data-open-qr]");
+    if (opener) {
+      (document.getElementById(opener.dataset.openQr!) as HTMLDialogElement | null)?.showModal();
+      return;
+    }
+    const copy = target.closest<HTMLElement>("[data-copy]");
+    if (copy) {
+      try {
+        await navigator.clipboard.writeText(copy.dataset.copy ?? "");
+        const label = copy.querySelector("[data-copy-label]");
+        if (label) {
+          label.textContent = "Copied!";
+          setTimeout(() => (label.textContent = "Copy code"), 1600);
+        }
+      } catch {}
+    }
+    // A tap on the backdrop (outside the dialog's box) closes it.
+    if (target instanceof HTMLDialogElement) {
+      const r = target.getBoundingClientRect();
+      const e = event as MouseEvent;
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) target.close();
+    }
+  });
+
+  document.querySelectorAll<HTMLFormElement>("form[data-confirm]").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      if (!confirm(form.dataset.confirm ?? "Cancel this booking?")) event.preventDefault();
+    });
+  });
+</script>

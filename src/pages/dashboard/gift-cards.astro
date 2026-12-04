@@ -1,0 +1,177 @@
+---
+/** Gift cards: sell one ("Offer a workshop"), then redeem it on her booking. */
+import { PiGift, PiPlus } from "react-icons/pi";
+import StudioPage from "../../layouts/StudioPage.astro";
+import { FormError, back, int, oneOf, text } from "../../lib/forms";
+import {
+  GIFT_STATUS,
+  createGiftCard,
+  giftCards,
+  giftValue,
+  isExpired,
+  redeemGiftCard,
+  setGiftPaid,
+  setGiftStatus,
+  type GiftStatus,
+} from "../../lib/giftCards";
+import { todayISO } from "../../lib/content";
+import { shortDay, ui } from "../../lib/ui";
+
+const PAGE = "/dashboard/gift-cards";
+const me = Astro.locals.user!;
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const intent = String(form.get("intent") ?? "");
+  const id = int(form, "id");
+  try {
+    if (intent === "create") {
+      const kind = oneOf(form, "kind", ["seat", "amount"] as const, "seat");
+      const expires = text(form, "expires_on");
+      const card = await createGiftCard(
+        {
+          kind,
+          value: kind === "seat" ? int(form, "value", { min: 1, max: 10, fallback: 1 }) : int(form, "value", { min: 50, max: 100000, fallback: 250 }),
+          buyer_name: text(form, "buyer_name", { max: 80, required: "Who is buying it?" }),
+          buyer_contact: text(form, "buyer_contact", { max: 120 }),
+          recipient_name: text(form, "recipient_name", { max: 80 }),
+          message: text(form, "message", { max: 300 }),
+          paid: form.get("paid") === "on" ? 1 : 0,
+          expires_on: /^\d{4}-\d{2}-\d{2}$/.test(expires) ? expires : null,
+          notes: text(form, "notes", { max: 500 }),
+        },
+        me.id,
+      );
+      return Astro.redirect(back(PAGE, { saved: `Gift card ${card.code} created.` }));
+    }
+    if (intent === "redeem") {
+      const res = await redeemGiftCard(id, text(form, "reservation_code", { max: 20 }));
+      return Astro.redirect(back(PAGE, res.error ? { error: res.error } : { saved: "Gift card redeemed." }));
+    }
+    if (intent === "paid") {
+      await setGiftPaid(id, form.get("paid") === "1");
+      return Astro.redirect(back(PAGE, { saved: "Payment updated." }));
+    }
+    if (intent === "cancel") {
+      await setGiftStatus(id, "cancelled");
+      return Astro.redirect(back(PAGE, { saved: "Gift card cancelled." }));
+    }
+  } catch (e) {
+    if (e instanceof FormError) return Astro.redirect(back(PAGE, { error: e.message }));
+    throw e;
+  }
+  return Astro.redirect(PAGE);
+}
+
+const filter = (Astro.url.searchParams.get("status") ?? "active") as GiftStatus | "all";
+const list = await giftCards(["active", "redeemed", "cancelled", "all"].includes(filter) ? filter : "active");
+const all = await giftCards("all");
+const activeCount = all.filter((g) => g.status === "active").length;
+const unpaid = all.filter((g) => g.status !== "cancelled" && !g.paid).length;
+const nextYear = (() => {
+  const d = new Date(`${todayISO()}T12:00:00Z`);
+  d.setUTCFullYear(d.getUTCFullYear() + 1);
+  return d.toISOString().slice(0, 10);
+})();
+---
+
+<StudioPage title="Gift cards" intro="“Offer a workshop to a friend.” Create a card when someone buys one, and redeem it on the booking when she comes.">
+  <div class="grid grid-cols-1 gap-6 xl:grid-cols-[1.4fr_1fr]">
+    <section>
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <nav class="flex flex-wrap gap-2" aria-label="Filter gift cards">
+          {(["active", "redeemed", "cancelled", "all"] as const).map((k) => (
+            <a href={`${PAGE}?status=${k}`} class={ui.tab} aria-current={filter === k ? "page" : undefined}>
+              {k === "all" ? "All" : GIFT_STATUS[k].label}
+            </a>
+          ))}
+        </nav>
+        <p class="text-sm text-wine-950/60">{activeCount} active · {unpaid} not paid yet</p>
+      </div>
+      {
+        list.length ? (
+          <ul class="space-y-3">
+            {list.map((g) => {
+              const expired = isExpired(g);
+              const st = GIFT_STATUS[g.status];
+              return (
+                <li class={ui.panel}>
+                  <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div class="flex items-center gap-3">
+                      <span class="grid size-11 place-items-center rounded-2xl bg-wine-600 text-cream-100"><PiGift className="size-6" aria-hidden="true" /></span>
+                      <div>
+                        <p class="font-mono text-sm font-semibold tracking-wider text-wine-800">{g.code}</p>
+                        <p class="font-display text-lg font-semibold text-wine-900">{giftValue(g)}</p>
+                      </div>
+                    </div>
+                    <div class="flex flex-wrap gap-1.5">
+                      <span class={ui.chip} style={`background:${st.soft};color:${st.color}`}>{st.label}</span>
+                      {expired && <span class={`${ui.chip} bg-[#fee4e2] text-[#b42318]`}>Expired</span>}
+                      <span class:list={[ui.chip, g.paid ? "bg-[#dcfce7] text-[#15803d]" : "bg-[#fbefd9] text-[#9a5a0c]"]}>{g.paid ? "Paid" : "Not paid"}</span>
+                    </div>
+                  </div>
+                  <p class="mt-3 text-sm text-wine-950/70">
+                    From <b>{g.buyer_name}</b>{g.buyer_contact && ` (${g.buyer_contact})`}
+                    {g.recipient_name && <> to <b>{g.recipient_name}</b></>} · {shortDay(g.created_at)}
+                    {g.expires_on && ` · valid until ${shortDay(g.expires_on)}`}
+                  </p>
+                  {g.message && <p class="mt-1 text-sm text-wine-950/55 italic">“{g.message}”</p>}
+                  {g.status === "redeemed" && <p class="mt-1 text-xs text-wine-950/50">Redeemed {shortDay(g.redeemed_at)}{g.reservation_code && ` on booking ${g.reservation_code}`}</p>}
+                  {g.status === "active" && (
+                    <div class="mt-4 flex flex-wrap items-end gap-2 border-t border-wine-600/10 pt-4">
+                      <form method="post" class="flex flex-wrap items-end gap-2">
+                        <input type="hidden" name="id" value={g.id} />
+                        <label class={ui.label}>Booking reference <input name="reservation_code" placeholder="GC-XXXXX (optional)" class={`${ui.input} h-9 w-44`} /></label>
+                        <button class={ui.btnSm} name="intent" value="redeem">Redeem</button>
+                      </form>
+                      <form method="post">
+                        <input type="hidden" name="id" value={g.id} />
+                        <input type="hidden" name="paid" value={g.paid ? "0" : "1"} />
+                        <button class={ui.btnGhostSm} name="intent" value="paid">{g.paid ? "Mark not paid" : "Mark paid"}</button>
+                      </form>
+                      <form method="post">
+                        <input type="hidden" name="id" value={g.id} />
+                        <button class={ui.btnDangerSm} name="intent" value="cancel" data-confirm={`Cancel ${g.code}?`}>Cancel</button>
+                      </form>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p class={ui.empty}>No gift cards here yet.</p>
+        )
+      }
+    </section>
+
+    <section class={`${ui.panel} self-start xl:sticky xl:top-24`}>
+      <p class={ui.eyebrow}>new card</p>
+      <h2 class={ui.h2}>Sell a gift card</h2>
+      <form method="post" class="mt-5 space-y-4">
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label class={ui.label}>
+            Worth
+            <select name="kind" class={ui.input}>
+              <option value="seat">Workshop seats</option>
+              <option value="amount">An amount in DH</option>
+            </select>
+          </label>
+          <label class={ui.label}>How many seats / DH <input type="number" name="value" min="1" value="1" required class={ui.input} /></label>
+        </div>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label class={ui.label}>Bought by <input name="buyer_name" required maxlength="80" class={ui.input} /></label>
+          <label class={ui.label}>Her phone or Instagram <input name="buyer_contact" maxlength="120" class={ui.input} /></label>
+        </div>
+        <label class={ui.label}>For <input name="recipient_name" maxlength="80" class={ui.input} placeholder="Her friend's name" /></label>
+        <label class={ui.label}>Message on the card <textarea name="message" maxlength="300" class={ui.textarea}></textarea></label>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label class={ui.label}>Valid until <input type="date" name="expires_on" value={nextYear} class={ui.input} /></label>
+          <label class="flex items-end gap-2 pb-2.5 text-sm font-medium text-wine-900"><input type="checkbox" name="paid" class="size-4 accent-wine-600" /> Already paid</label>
+        </div>
+        <label class={ui.label}>Team notes <input name="notes" maxlength="500" class={ui.input} /></label>
+        <button class={ui.btn} name="intent" value="create"><PiPlus className="size-4" aria-hidden="true" /> Create gift card</button>
+      </form>
+    </section>
+  </div>
+</StudioPage>

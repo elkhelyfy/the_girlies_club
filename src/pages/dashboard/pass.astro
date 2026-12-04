@@ -1,0 +1,86 @@
+---
+/** Member: the Girlies Pass — join the wait list, or see what's left this month. */
+import { PiCheckBold, PiCrown, PiStar } from "react-icons/pi";
+import MemberLayout from "../../layouts/MemberLayout.astro";
+import { back } from "../../lib/forms";
+import { PASS_STATUS, getPass, joinWaitlist, leaveWaitlist, sessionsLeft } from "../../lib/passes";
+import { membership, price } from "../../data/site";
+import { shortDay, ui } from "../../lib/ui";
+
+const PAGE = "/dashboard/pass";
+const user = Astro.locals.user!;
+const s = Astro.locals.settings;
+const monthly = Number.parseInt(s.membership_price, 10) || 0;
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  if (String(form.get("intent")) === "leave") {
+    await leaveWaitlist(user.id);
+    return Astro.redirect(back(PAGE, { saved: "You've left the wait list." }));
+  }
+  await joinWaitlist(user.id, monthly);
+  return Astro.redirect(back(PAGE, { saved: "You're on the list! We'll message you when your pass opens." }));
+}
+
+const pass = await getPass(user.id);
+const left = sessionsLeft(pass);
+const flash = Astro.url.searchParams.get("saved");
+---
+
+<MemberLayout title="Girlies Pass" description="Two workshops a month, any craft.">
+  {flash && <p class="mb-6 rounded-2xl bg-[#dcfce7] px-4 py-3 text-sm font-medium text-[#15803d]" role="status">{flash}</p>}
+
+  <section class="grain relative overflow-hidden rounded-[2rem] bg-wine-700 p-7 text-cream-100 sm:p-10">
+    <PiStar className="pointer-events-none absolute -right-8 -bottom-10 size-56 rotate-12 text-wine-600/60" aria-hidden="true" />
+    <div class="relative max-w-2xl">
+      <p class="font-script text-3xl text-wine-200">{membership.chip}</p>
+      <h1 class="font-display text-4xl font-bold sm:text-5xl">{membership.name}</h1>
+      {monthly > 0 && <p class="mt-3 text-cream-200/85"><span class="font-display text-4xl font-bold text-cream-100">{price(monthly)}</span> / month</p>}
+      <ul class="mt-6 grid gap-2.5 sm:grid-cols-2">
+        {membership.benefits.map((b) => (
+          <li class="flex gap-2.5 text-sm text-cream-100/90">
+            <span class="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-cream-200 text-wine-700"><PiCheckBold className="size-3" aria-hidden="true" /></span>
+            {b.text}
+          </li>
+        ))}
+      </ul>
+    </div>
+  </section>
+
+  <section class={`${ui.panel} mt-6`}>
+    {
+      !pass || pass.status === "ended" ? (
+        <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 class={ui.h2}>{pass ? "Come back to the Pass" : "Get on the list"}</h2>
+            <p class="mt-1 text-sm text-wine-950/60">{s.membership_note}</p>
+          </div>
+          <form method="post"><button class={ui.btn}><PiCrown className="size-4" aria-hidden="true" /> Join the wait list</button></form>
+        </div>
+      ) : pass.status === "waitlist" ? (
+        <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <span class={ui.chip} style={`background:${PASS_STATUS.waitlist.soft};color:${PASS_STATUS.waitlist.color}`}>{PASS_STATUS.waitlist.label}</span>
+            <h2 class={`${ui.h2} mt-2`}>You're on the list</h2>
+            <p class="mt-1 text-sm text-wine-950/60">Since {shortDay(pass.created_at)}. We'll message you on WhatsApp when your pass opens.</p>
+          </div>
+          <form method="post"><input type="hidden" name="intent" value="leave" /><button class={ui.btnGhostSm}>Leave the list</button></form>
+        </div>
+      ) : (
+        <div>
+          <span class={ui.chip} style={`background:${PASS_STATUS[pass.status].soft};color:${PASS_STATUS[pass.status].color}`}>{PASS_STATUS[pass.status].label}</span>
+          <h2 class={`${ui.h2} mt-2`}>{pass.status === "active" ? `${left} workshop${left === 1 ? "" : "s"} left this month` : "Your pass is paused"}</h2>
+          {pass.status === "active" && (
+            <>
+              <div class="mt-4 h-2.5 overflow-hidden rounded-full bg-wine-100"><div class="h-full rounded-full bg-wine-600" style={`width:${Math.min(100, (pass.used_this_month / Math.max(1, pass.sessions_per_month)) * 100)}%`} /></div>
+              <p class="mt-2 text-sm text-wine-950/60">{pass.used_this_month} of {pass.sessions_per_month} used · renews {shortDay(pass.renews_on)}</p>
+              <a href="/dashboard/calendar" class={`${ui.btn} mt-5`}>Book with my pass</a>
+              <p class="mt-2 text-xs text-wine-950/50">Book as usual and mention your pass; the team marks the booking as paid with it.</p>
+            </>
+          )}
+          {pass.status === "paused" && <p class="mt-1 text-sm text-wine-950/60">Message us when you want to start again.</p>}
+        </div>
+      )
+    }
+  </section>
+</MemberLayout>

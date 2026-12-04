@@ -1,0 +1,117 @@
+/* ==========================================================================
+   the girlies club: brand tokens and shared decorative helpers.
+   Imported by landing.css (public pages) and dashboard.css (member + admin
+   area). Every colour is built from the two inks on the logo: burgundy
+   #b1023d and cream #f8eacd.
+   ========================================================================== */
+
+@theme {
+  /* burgundy ramp, centred on the logo ink (600) */
+  --color-wine-50: #fdf2f5;
+  --color-wine-100: #fbe3ea;
+  --color-wine-200: #f6c6d4;
+  --color-wine-300: #ec97b0;
+  --color-wine-400: #db5d84;
+  --color-wine-500: #c42a5b;
+  --color-wine-600: #b1023d;
+  --color-wine-700: #920233;
+  --color-wine-800: #6f0228;
+  --color-wine-900: #4d0119;
+  --color-wine-950: #2c000e;
+
+  /* cream, straight off the logo lettering */
+  --color-cream-50: #fffbf4;
+  --color-cream-100: #fdf5e6;
+  --color-cream-200: #f8eacd;
+  --color-cream-300: #f0d9ab;
+  --color-cream-400: #e4c184;
+
+  /* a single warm accent for tiny highlights (stars, "new" dots) */
+  --color-honey: #e9b860;
+
+  --font-display: "Fraunces Variable", "Georgia", serif;
+  --font-script: "Dancing Script", "Brush Script MT", cursive;
+  --font-sans: "Poppins", "Century Gothic", "Futura", system-ui, sans-serif;
+
+  --radius-arch: 999px 999px 2rem 2rem;
+
+  --ease-soft: cubic-bezier(0.23, 1, 0.32, 1);
+
+  --animate-marquee: marquee 38s linear infinite;
+  --animate-spin-slow: spin 22s linear infinite;
+  --animate-float: float 7s ease-in-out infinite;
+
+  @keyframes marquee {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(-50%);
+    }
+  }
+
+  @keyframes float {
+    0%,
+    100% {
+      transform: translateY(0) rotate(var(--tilt, 0deg));
+    }
+    50% {
+      transform: translateY(-10px) rotate(var(--tilt, 0deg));
+    }
+  }
+}
+
+@layer components {
+  /* The serif's SOFT axis rounds the terminals, so headings sit closer to
+     the chunky, friendly letterforms of the logo. */
+  .font-display {
+    font-variation-settings:
+      "SOFT" 100,
+      "WONK" 0;
+  }
+
+  /* Reveal on scroll — content is visible by default and only hidden once
+     JS is confirmed, so nothing is lost without scripts. */
+  .js [data-reveal] {
+    opacity: 0;
+    transform: translateY(22px);
+    transition:
+      opacity 0.7s var(--ease-soft),
+      transform 0.7s var(--ease-soft);
+    transition-delay: var(--delay, 0ms);
+  }
+  .js [data-reveal].is-in {
+    opacity: 1;
+    transform: none;
+  }
+
+  /* Dot-grid patch — the halftone dots the inspiration templates scatter
+     around their hero photos. Colour comes from `color`. */
+  .dots {
+    background-image: radial-gradient(currentColor 1.6px, transparent 1.8px);
+    background-size: 14px 14px;
+  }
+
+  /* Huge outlined word sitting behind a section, poster style. */
+  .outline-word {
+    -webkit-text-fill-color: transparent;
+    -webkit-text-stroke: 1.5px currentColor;
+  }
+
+  /* Paper grain over the burgundy sections — keeps flat colour from feeling
+     digital, like the printed logo card. */
+  .grain {
+    position: relative;
+    isolation: isolate;
+  }
+  .grain::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    opacity: 0.18;
+    mix-blend-mode: soft-light;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+}

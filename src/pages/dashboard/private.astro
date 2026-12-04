@@ -1,0 +1,94 @@
+---
+/** Member: ask for a private party, and follow her requests. */
+import { PiConfetti, PiMapPin, PiUsersThree } from "react-icons/pi";
+import MemberLayout from "../../layouts/MemberLayout.astro";
+import PrivateRequestForm from "../../components/PrivateRequestForm.astro";
+import { FormError, back, int } from "../../lib/forms";
+import { allow } from "../../lib/limit";
+import { REQUEST_STATUS, VENUES, createRequest, memberRequests, requestFromForm, withdrawRequest } from "../../lib/requests";
+import { workshops as listWorkshops } from "../../lib/workshops";
+import { price } from "../../data/site";
+import { shortDay, ui } from "../../lib/ui";
+
+const PAGE = "/dashboard/private";
+const user = Astro.locals.user!;
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  try {
+    if (String(form.get("intent")) === "withdraw") {
+      const res = await withdrawRequest(int(form, "id"), user.id);
+      return Astro.redirect(back(PAGE, res.error ? { error: res.error } : { saved: "Request withdrawn." }));
+    }
+    if (!allow(`private:${user.id}`, 5, 60 * 60_000)) throw new FormError("You've sent a few requests already. We'll reply soon!");
+    const r = await createRequest(requestFromForm(form, user));
+    return Astro.redirect(back(PAGE, { saved: `Request ${r.code} sent! We'll reply with a quote within two days.` }));
+  } catch (e) {
+    if (e instanceof FormError) return Astro.redirect(back(PAGE, { error: e.message }));
+    throw e;
+  }
+}
+
+const [mine, formats] = await Promise.all([memberRequests(user.id), listWorkshops()]);
+const flash = { saved: Astro.url.searchParams.get("saved"), error: Astro.url.searchParams.get("error") };
+---
+
+<MemberLayout title="Private party" description="Birthdays, EVJF, baby showers: we bring the whole table to you.">
+  <header class="mb-8">
+    <p class="font-script text-2xl text-wine-500">on se déplace</p>
+    <h1 class="font-display text-4xl leading-tight font-bold text-wine-800 sm:text-5xl">Your party, <span class="italic text-wine-500">our craft table</span></h1>
+    <p class="mt-2 max-w-2xl text-wine-950/60">Birthdays, EVJF, baby showers or a girls' night in. We bring materials, aprons and the pause café; you bring the girls.</p>
+  </header>
+
+  {flash.saved && <p class="mb-6 rounded-2xl bg-[#dcfce7] px-4 py-3 text-sm font-medium text-[#15803d]" role="status">{flash.saved}</p>}
+  {flash.error && <p class="mb-6 rounded-2xl bg-[#fee4e2] px-4 py-3 text-sm font-medium text-[#b42318]" role="alert">{flash.error}</p>}
+
+  <div class="grid grid-cols-1 gap-6 xl:grid-cols-[1.2fr_1fr]">
+    <section class={ui.panel}>
+      <p class={ui.eyebrow}>plan it</p>
+      <h2 class={ui.h2}>Tell us about your party</h2>
+      <div class="mt-5">
+        <PrivateRequestForm workshops={formats} member={user} />
+      </div>
+    </section>
+
+    <section>
+      <p class={ui.eyebrow}>my requests</p>
+      <h2 class={ui.h2}>Where things are</h2>
+      {
+        mine.length ? (
+          <ul class="mt-4 space-y-3">
+            {mine.map((r) => {
+              const st = REQUEST_STATUS[r.status];
+              return (
+                <li class={ui.panel}>
+                  <div class="flex items-start justify-between gap-3">
+                    <p class="flex items-center gap-2 font-semibold text-wine-900"><PiConfetti className="size-5 text-wine-500" aria-hidden="true" />{r.occasion}</p>
+                    <span class={ui.chip} style={`background:${st.soft};color:${st.color}`}>{st.label}</span>
+                  </div>
+                  <p class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-wine-950/60">
+                    <span class="flex items-center gap-1.5"><PiUsersThree className="size-4" aria-hidden="true" />{r.guests} guests</span>
+                    <span>{r.event_date ? shortDay(r.event_date) : r.preferred_date ? shortDay(r.preferred_date) : "Date to agree"}</span>
+                    <span class="flex items-center gap-1.5"><PiMapPin className="size-4" aria-hidden="true" />{VENUES[r.venue] ?? r.venue}</span>
+                  </p>
+                  {r.workshop_title && <p class="mt-1 text-sm text-wine-950/60">{r.workshop_title}</p>}
+                  {r.quote && <p class="mt-3 rounded-xl bg-wine-50 px-3 py-2 text-sm">Quote: <b>{price(r.quote)}</b> for the group{r.deposit ? ` · deposit received ${price(r.deposit)}` : ""}</p>}
+                  <p class="mt-2 text-xs text-wine-950/45">{r.code} · sent {shortDay(r.created_at)} · {st.hint}</p>
+                  {["new", "contacted", "quoted"].includes(r.status) && (
+                    <form method="post" class="mt-3">
+                      <input type="hidden" name="intent" value="withdraw" />
+                      <input type="hidden" name="id" value={r.id} />
+                      <button class={ui.btnGhostSm} data-confirm="Withdraw this request?">Withdraw</button>
+                    </form>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p class={`${ui.empty} mt-4 bg-cream-50`}>No requests yet. Send one and follow it here, from quote to party day.</p>
+        )
+      }
+    </section>
+  </div>
+</MemberLayout>

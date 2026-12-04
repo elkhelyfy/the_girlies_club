@@ -1,0 +1,785 @@
+---
+import StudioPage from "../../layouts/StudioPage.astro";
+import { checkInsToday } from "../../lib/loyalty";
+import { all } from "../../lib/db";
+import { todayISO } from "../../lib/content";
+
+// Today's workshops, with how many guests are in so far.
+const today = await all<{ id: number; name: string; start_time: string; expected: number; inside: number }>(
+  `SELECT e.id, e.name, e.start_time,
+     COALESCE(SUM(r.seats) FILTER (WHERE r.status IN ('pending','confirmed','attended')), 0)::int AS expected,
+     COALESCE(SUM(r.seats) FILTER (WHERE r.status = 'attended'), 0)::int AS inside
+   FROM events e LEFT JOIN reservations r ON r.event_id = e.id
+   WHERE e.date = ? AND e.status <> 'cancelled'
+   GROUP BY e.id ORDER BY e.start_time`,
+  [todayISO()],
+);
+const recent = await checkInsToday();
+const time = (stamp: string) => `${stamp.slice(11, 16)} UTC`;
+---
+
+<StudioPage title="Door scanner" intro="Scan an enrolment pass to check the guest in. Each check-in fills one loyalty circle.">
+  <div class="scan-layout">
+    <section class="panel scanner" aria-label="Scanner">
+      <div class="viewfinder" data-viewfinder data-state="idle">
+        <video data-video playsinline muted></video>
+        <div class="viewfinder__frame" aria-hidden="true">
+          <span></span><span></span><span></span><span></span>
+          <i class="viewfinder__laser"></i>
+        </div>
+        <div class="viewfinder__idle" data-idle>
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"></path>
+            <line x1="7" y1="8" x2="7" y2="16"></line><line x1="10" y1="8" x2="10" y2="16"></line><line x1="14" y1="8" x2="14" y2="16"></line><line x1="17" y1="8" x2="17" y2="16"></line>
+          </svg>
+          <p data-idle-text>Point the camera at the QR code on a guest's phone.</p>
+          <button type="button" class="abtn" data-start>Start camera</button>
+        </div>
+      </div>
+
+      <div class="scanner__bar">
+        <button type="button" class="abtn abtn--ghost abtn--sm" data-stop hidden>Stop camera</button>
+        <select data-cameras hidden aria-label="Camera"></select>
+      </div>
+
+      <form class="manual" data-manual autocomplete="off">
+        <label>
+          Or type the code
+          <small>A USB scanner types here too.</small>
+          <span class="manual__row">
+            <input name="code" placeholder="GC-7K2PX or GM-00042" spellcheck="false" autocapitalize="characters" data-code-input />
+            <button class="abtn">Check in</button>
+          </span>
+        </label>
+      </form>
+    </section>
+
+    <section class="result-col" aria-live="polite">
+      <div class="result" data-result data-tone="idle">
+        <p class="result__placeholder">The guest appears here as soon as you scan.</p>
+      </div>
+
+      <div class="panel today">
+        <div class="panel__head"><h2>Today's workshops</h2></div>
+        {
+          today.length ? (
+            <ul class="today__list">
+              {today.map((e) => (
+                <li data-event={e.id}>
+                  <a href={`/dashboard/events/${e.id}`}>
+                    <b>{e.name}</b> <span class="muted">· {e.start_time}</span>
+                  </a>
+                  <span class="today__count tabular">
+                    <span data-inside>{e.inside}</span>/{e.expected} in
+                  </span>
+                  <span class="fill"><i style={`width:${e.expected ? Math.round((e.inside / e.expected) * 100) : 0}%`}></i></span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p class="empty">No workshop today. You can still scan: passes for other days ask before checking in.</p>
+          )
+        }
+      </div>
+
+      <div class="panel">
+        <div class="panel__head"><h2>Checked in today</h2></div>
+        <ul class="log" data-log>
+          {recent.map((r) => (
+            <li>
+              <b>{r.name}</b> <span class="muted">{r.event_name} · {time(r.checked_in_at)}</span>
+            </li>
+          ))}
+        </ul>
+        {recent.length === 0 && <p class="empty" data-log-empty>Nobody yet.</p>}
+      </div>
+    </section>
+  </div>
+</StudioPage>
+
+<script>
+  type Member = {
+    id: number;
+    name: string;
+    username: string;
+    circles: number;
+    ready: { id: number; title: string; emoji: string; ready: number }[];
+    next: { title: string; emoji: string; toGo: number } | null;
+  };
+  type Result =
+    | { kind: "error"; message: string }
+    | {
+        kind: "booking";
+        outcome: "checked_in" | "already" | "needs_confirm";
+        warning?: string;
+        reservation: { id: number; code: string; name: string; seats: number; event_id: number; event_name: string; date: string; start_time: string };
+        member: Member | null;
+      }
+    | { kind: "member"; member: Member; bookingsToday: { id: number; code: string; event_name: string; status: string }[] };
+
+  const $ = <T extends Element>(sel: string) => document.querySelector<T>(sel)!;
+  const video = $<HTMLVideoElement>("[data-video]");
+  const finder = $<HTMLElement>("[data-viewfinder]");
+  const startBtn = $<HTMLButtonElement>("[data-start]");
+  const stopBtn = $<HTMLButtonElement>("[data-stop]");
+  const cameraSelect = $<HTMLSelectElement>("[data-cameras]");
+  const idleText = $<HTMLElement>("[data-idle-text]");
+  const resultBox = $<HTMLElement>("[data-result]");
+  const manual = $<HTMLFormElement>("[data-manual]");
+  const input = $<HTMLInputElement>("[data-code-input]");
+  const log = $<HTMLUListElement>("[data-log]");
+
+  const esc = (s: unknown) =>
+    String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+  async function api(body: Record<string, unknown>) {
+    const res = await fetch("/api/scan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return (await res.json().catch(() => ({ error: "Network problem." }))) as any;
+  }
+
+  /* --- feedback: a short tone and a buzz, so the team can scan without looking --- */
+  let audio: AudioContext | null = null;
+  function beep(ok: boolean) {
+    try {
+      navigator.vibrate?.(ok ? 60 : [40, 60, 40]);
+      audio ??= new AudioContext();
+      const osc = audio.createOscillator();
+      const gain = audio.createGain();
+      osc.frequency.value = ok ? 880 : 220;
+      gain.gain.setValueAtTime(0.08, audio.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.18);
+      osc.connect(gain).connect(audio.destination);
+      osc.start();
+      osc.stop(audio.currentTime + 0.2);
+    } catch {}
+  }
+
+  /* --- rendering the result card ---------------------------------------------- */
+
+  function circlesRow(n: number) {
+    const shown = Math.min(n, 12);
+    const dots = Array.from({ length: shown }, () => "<i></i>").join("");
+    return `<span class="mini-circles" aria-hidden="true">${dots}${n > 12 ? `<em>+${n - 12}</em>` : ""}</span>`;
+  }
+
+  function memberBlock(m: Member | null) {
+    if (!m) return `<p class="muted">Guest without an account: no circles to add.</p>`;
+    const ready = m.ready
+      .map(
+        (r) => `<li><span><b>${esc(r.title)}</b>${r.ready > 1 ? ` ×${r.ready}` : ""}</span>
+          <button type="button" class="abtn abtn--sm" data-give="${r.id}" data-user="${m.id}">Hand over</button></li>`,
+      )
+      .join("");
+    return `
+      <div class="member">
+        <div class="member__head">
+          <a href="/dashboard/members/${m.id}"><b>${esc(m.name)}</b></a> <span class="muted">@${esc(m.username)}</span>
+        </div>
+        <div class="member__circles"><b class="tabular">${m.circles}</b> circle${m.circles === 1 ? "" : "s"} ${circlesRow(m.circles)}</div>
+        ${ready ? `<p class="member__ready-title">Rewards ready</p><ul class="member__ready">${ready}</ul>` : ""}
+        ${!ready && m.next ? `<p class="muted">${m.next.toGo} more to ${esc(m.next.title)}</p>` : ""}
+      </div>`;
+  }
+
+  function show(r: Result) {
+    if (r.kind === "error" || !("kind" in r)) {
+      resultBox.dataset.tone = "error";
+      resultBox.innerHTML = `<p class="result__title">✕ ${esc((r as any).message ?? (r as any).error)}</p>`;
+      beep(false);
+      return;
+    }
+    if (r.kind === "member") {
+      resultBox.dataset.tone = "info";
+      const bookings = r.bookingsToday
+        .map(
+          (b) => `<li><span>${esc(b.event_name)} <span class="muted">${esc(b.code)}</span></span>
+            ${b.status === "attended" ? `<span class="tag">In ✓</span>` : `<button type="button" class="abtn abtn--sm" data-checkin="${esc(b.code)}">Check in</button>`}</li>`,
+        )
+        .join("");
+      resultBox.innerHTML = `
+        <p class="result__eyebrow">Member pass</p>
+        ${memberBlock(r.member)}
+        ${bookings ? `<p class="member__ready-title">Booked today</p><ul class="member__ready">${bookings}</ul>` : `<p class="muted">No booking today.</p>`}`;
+      beep(true);
+      return;
+    }
+
+    const res = r.reservation;
+    const where = `${esc(res.event_name)} · ${esc(res.date)} ${esc(res.start_time)}`;
+    if (r.outcome === "needs_confirm") {
+      resultBox.dataset.tone = "warn";
+      resultBox.innerHTML = `
+        <p class="result__eyebrow">${esc(res.code)}</p>
+        <p class="result__title">⚠ ${esc(r.warning)}</p>
+        <p class="result__who"><b>${esc(res.name)}</b> · ${where}</p>
+        <div class="actions"><button type="button" class="abtn" data-force="${esc(res.code)}">Check in anyway</button></div>
+        ${memberBlock(r.member)}`;
+      beep(false);
+      return;
+    }
+    const fresh = r.outcome === "checked_in";
+    resultBox.dataset.tone = fresh ? "ok" : "info";
+    resultBox.innerHTML = `
+      <p class="result__eyebrow">${esc(res.code)}</p>
+      <p class="result__title">${fresh ? "✓ Checked in" : "Already checked in"}</p>
+      <p class="result__who"><b>${esc(res.name)}</b>${res.seats > 1 ? ` +${res.seats - 1}` : ""} · ${where}</p>
+      ${memberBlock(r.member)}
+      ${fresh ? `<div class="actions"><button type="button" class="abtn abtn--ghost abtn--sm" data-undo="${res.id}">Undo check-in</button></div>` : ""}`;
+    beep(fresh);
+    if (fresh) {
+      addToLog(res.name, res.event_name);
+      bumpEvent(res.event_id, res.seats);
+    }
+  }
+
+  function addToLog(name: string, event: string) {
+    document.querySelector("[data-log-empty]")?.remove();
+    const li = document.createElement("li");
+    li.innerHTML = `<b>${esc(name)}</b> <span class="muted">${esc(event)} · just now</span>`;
+    log.prepend(li);
+  }
+
+  function bumpEvent(eventId: number, seats: number) {
+    const count = document.querySelector<HTMLElement>(`[data-event="${eventId}"] [data-inside]`);
+    if (count) count.textContent = String(Number(count.textContent) + seats);
+  }
+
+  /* --- scanning ------------------------------------------------------------------ */
+
+  let busy = false;
+  let lastCode = "";
+  let lastAt = 0;
+
+  async function handle(code: string, force = false) {
+    code = code.trim().toUpperCase();
+    if (!code || busy) return;
+    // The camera sees the same code many times a second: one scan per code every few seconds.
+    if (!force && code === lastCode && Date.now() - lastAt < 4000) return;
+    lastCode = code;
+    lastAt = Date.now();
+    busy = true;
+    finder.dataset.state = finder.dataset.state === "live" ? "hit" : finder.dataset.state;
+    try {
+      show(await api({ action: "scan", code, force }));
+    } finally {
+      busy = false;
+      setTimeout(() => {
+        if (finder.dataset.state === "hit") finder.dataset.state = "live";
+      }, 500);
+    }
+  }
+
+  manual.addEventListener("submit", (e) => {
+    e.preventDefault();
+    // Typed or USB-scanned on purpose: skip the repeat filter, but keep the safety checks.
+    lastCode = "";
+    handle(input.value);
+    input.value = "";
+  });
+
+  resultBox.addEventListener("click", async (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
+    if (!btn) return;
+    if (btn.dataset.force) return handle(btn.dataset.force, true);
+    if (btn.dataset.checkin) {
+      lastCode = "";
+      return handle(btn.dataset.checkin);
+    }
+    if (btn.dataset.undo) {
+      btn.disabled = true;
+      const r = await api({ action: "undo", reservationId: Number(btn.dataset.undo) });
+      resultBox.dataset.tone = r.error ? "error" : "info";
+      resultBox.innerHTML = `<p class="result__title">${r.error ? `✕ ${esc(r.error)}` : "Check-in undone. The circle was removed."}</p>`;
+      lastCode = "";
+      return;
+    }
+    if (btn.dataset.give) {
+      btn.disabled = true;
+      const r = await api({ action: "give", userId: Number(btn.dataset.user), milestoneId: Number(btn.dataset.give) });
+      if (r.error) {
+        btn.disabled = false;
+        btn.textContent = r.error;
+        return;
+      }
+      btn.replaceWith(Object.assign(document.createElement("span"), { className: "tag", textContent: "Handed over ✓" }));
+    }
+  });
+
+  /* Camera: the browser's own BarcodeDetector when it reads QR codes (Chrome, Android),
+     otherwise ZXing, loaded only when needed (Safari, Firefox). */
+  let stream: MediaStream | null = null;
+  let stopLoop: (() => void) | null = null;
+
+  async function listCameras() {
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+    if (cams.length < 2) return;
+    cameraSelect.innerHTML = cams.map((c, i) => `<option value="${esc(c.deviceId)}">${esc(c.label || `Camera ${i + 1}`)}</option>`).join("");
+    const current = stream?.getVideoTracks()[0]?.getSettings().deviceId;
+    if (current) cameraSelect.value = current;
+    cameraSelect.hidden = false;
+  }
+
+  async function start(deviceId?: string) {
+    stop();
+    if (!navigator.mediaDevices?.getUserMedia) {
+      idleText.textContent = "This browser can't open the camera here (it needs HTTPS). Type the code below instead.";
+      return;
+    }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: "environment" } },
+        audio: false,
+      });
+    } catch {
+      idleText.textContent = "Camera blocked. Allow it in the browser settings, or type the code below.";
+      return;
+    }
+    video.srcObject = stream;
+    await video.play();
+    finder.dataset.state = "live";
+    stopBtn.hidden = false;
+    listCameras();
+
+    const Native = (window as any).BarcodeDetector;
+    const formats: string[] = Native ? await Native.getSupportedFormats().catch(() => []) : [];
+    // Passes are QR codes now; Code 128 still reads older printed passes.
+    if (Native && formats.includes("qr_code")) {
+      const detector = new Native({ formats: ["qr_code", ...formats.filter((f) => f === "code_128")] });
+      let alive = true;
+      let last = 0;
+      const tick = async (t: number) => {
+        if (!alive) return;
+        if (t - last > 200 && video.readyState >= 2) {
+          last = t;
+          const codes = await detector.detect(video).catch(() => []);
+          if (codes[0]?.rawValue) handle(codes[0].rawValue);
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      stopLoop = () => (alive = false);
+    } else {
+      const [{ BrowserMultiFormatReader }, { DecodeHintType, BarcodeFormat }] = await Promise.all([
+        import("@zxing/browser"),
+        import("@zxing/library"),
+      ]);
+      const hints = new Map([[DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.QR_CODE, BarcodeFormat.CODE_128]]]);
+      const reader = new BrowserMultiFormatReader(hints as any, { delayBetweenScanAttempts: 150 });
+      const controls = await reader.decodeFromVideoElement(video, (result) => {
+        if (result) handle(result.getText());
+      });
+      stopLoop = () => controls.stop();
+    }
+  }
+
+  function stop() {
+    stopLoop?.();
+    stopLoop = null;
+    stream?.getTracks().forEach((t) => t.stop());
+    stream = null;
+    video.srcObject = null;
+    finder.dataset.state = "idle";
+    stopBtn.hidden = true;
+  }
+
+  startBtn.addEventListener("click", () => start());
+  stopBtn.addEventListener("click", stop);
+  cameraSelect.addEventListener("change", () => start(cameraSelect.value));
+  window.addEventListener("pagehide", stop);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && stream) stop();
+  });
+  input.focus();
+</script>
+
+<style>
+  .scan-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 1.5rem;
+    align-items: start;
+  }
+
+  .scanner {
+    display: grid;
+    gap: 1rem;
+  }
+
+  .viewfinder {
+    position: relative;
+    aspect-ratio: 4 / 3;
+    border-radius: var(--r-md);
+    background: var(--burgundy-dark);
+    overflow: hidden;
+  }
+
+  .viewfinder video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .viewfinder__frame {
+    position: absolute;
+    inset: 18% 10%;
+    opacity: 0;
+    transition: opacity 200ms ease;
+  }
+
+  [data-state="live"] .viewfinder__frame,
+  [data-state="hit"] .viewfinder__frame {
+    opacity: 1;
+  }
+
+  /* Four rounded corner brackets. */
+  .viewfinder__frame span {
+    position: absolute;
+    width: 34px;
+    height: 34px;
+    border: 4px solid var(--parchment);
+    transition: border-color 160ms ease, transform 200ms var(--ease-out);
+  }
+
+  .viewfinder__frame span:nth-child(1) {
+    top: 0;
+    left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    border-top-left-radius: 14px;
+  }
+
+  .viewfinder__frame span:nth-child(2) {
+    top: 0;
+    right: 0;
+    border-left: 0;
+    border-bottom: 0;
+    border-top-right-radius: 14px;
+  }
+
+  .viewfinder__frame span:nth-child(3) {
+    bottom: 0;
+    left: 0;
+    border-right: 0;
+    border-top: 0;
+    border-bottom-left-radius: 14px;
+  }
+
+  .viewfinder__frame span:nth-child(4) {
+    bottom: 0;
+    right: 0;
+    border-left: 0;
+    border-top: 0;
+    border-bottom-right-radius: 14px;
+  }
+
+  [data-state="hit"] .viewfinder__frame span {
+    border-color: var(--lime);
+    transform: scale(0.94);
+  }
+
+  .viewfinder__laser {
+    position: absolute;
+    left: 6%;
+    right: 6%;
+    top: 50%;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--burgundy-rose);
+    box-shadow: 0 0 12px var(--burgundy-rose);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .viewfinder__laser {
+      animation: laser 1.8s var(--ease-in-out) infinite alternate;
+    }
+  }
+
+  @keyframes laser {
+    from {
+      transform: translateY(-60px);
+    }
+    to {
+      transform: translateY(60px);
+    }
+  }
+
+  .viewfinder__idle {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 0.75rem;
+    padding: 1.5rem;
+    text-align: center;
+    color: var(--parchment);
+  }
+
+  .viewfinder__idle p {
+    max-width: 30ch;
+    margin: 0;
+    color: var(--parchment-70);
+  }
+
+  .viewfinder__idle .abtn {
+    background: var(--parchment);
+    color: var(--burgundy-dark);
+  }
+
+  [data-state="live"] .viewfinder__idle,
+  [data-state="hit"] .viewfinder__idle {
+    display: none;
+  }
+
+  .scanner__bar [hidden] {
+    display: none !important;
+  }
+
+  .scanner__bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    align-items: center;
+  }
+
+  .scanner__bar select {
+    width: auto !important;
+    flex: 1;
+  }
+
+  .manual__row {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .manual__row .abtn {
+    white-space: nowrap;
+  }
+
+  .manual__row input {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace !important;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .result-col {
+    display: grid;
+    gap: 1.25rem;
+  }
+
+  /* --- result card --- */
+
+  .result {
+    min-height: 9rem;
+    padding: 1.25rem 1.4rem;
+    border: 1.5px solid var(--ink);
+    border-radius: var(--r-lg);
+    background: var(--paper);
+    box-shadow: var(--float);
+    transition: background-color 200ms ease;
+  }
+
+  .result[data-tone="ok"] {
+    background: var(--ok-soft);
+  }
+
+  .result[data-tone="warn"] {
+    background: var(--warn-soft);
+  }
+
+  .result[data-tone="error"] {
+    background: var(--danger-soft);
+  }
+
+  .result[data-tone="info"] {
+    background: var(--burgundy-tint);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .result:not([data-tone="idle"]) > :global(*) {
+      animation: result-in 220ms var(--ease-out) backwards;
+    }
+  }
+
+  @keyframes result-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+
+  .result__placeholder {
+    margin: 0;
+    color: var(--ink-60);
+  }
+
+  .result :global(.result__eyebrow) {
+    margin: 0;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 0.78rem;
+    letter-spacing: 0.1em;
+    color: var(--ink-60);
+  }
+
+  .result :global(.result__title) {
+    margin: 0.2rem 0 0.4rem;
+    font-family: var(--font-display);
+    font-size: 1.6rem;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+
+  .result[data-tone="ok"] :global(.result__title) {
+    color: var(--ok);
+  }
+
+  .result[data-tone="error"] :global(.result__title) {
+    color: var(--danger);
+  }
+
+  .result[data-tone="warn"] :global(.result__title) {
+    color: var(--warn);
+  }
+
+  .result :global(.result__who) {
+    margin: 0 0 0.75rem;
+  }
+
+  .result :global(.member) {
+    display: grid;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px dashed color-mix(in srgb, var(--ink) 20%, transparent);
+  }
+
+  .result :global(.member a) {
+    color: var(--burgundy-dark);
+  }
+
+  .result :global(.member__circles) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .result :global(.mini-circles) {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .result :global(.mini-circles i) {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--burgundy);
+  }
+
+  .result :global(.mini-circles em) {
+    margin-left: 4px;
+    font-style: normal;
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+
+  .result :global(.member__ready-title) {
+    margin: 0.4rem 0 0;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--burgundy-deep);
+  }
+
+  .result :global(.member__ready) {
+    display: grid;
+    gap: 0.4rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .result :global(.member__ready li) {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--r-sm);
+    background: var(--paper);
+  }
+
+  .result :global(.tag) {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--ok);
+  }
+
+  .result :global(.actions) {
+    margin: 0.5rem 0;
+  }
+
+  /* --- side lists --- */
+
+  .today__list,
+  .log {
+    display: grid;
+    gap: 0.6rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .today__list li {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0.35rem 1rem;
+  }
+
+  .today__list a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .today__count {
+    font-weight: 600;
+  }
+
+  .today__list .fill {
+    grid-column: 1 / -1;
+  }
+
+  .fill {
+    display: block;
+    height: 6px;
+    border-radius: 99px;
+    background: var(--burgundy-tint);
+    overflow: hidden;
+  }
+
+  .fill i {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--burgundy);
+  }
+
+  .log li {
+    padding-bottom: 0.5rem;
+    border-bottom: var(--hairline);
+  }
+
+  @media (max-width: 900px) {
+    .scan-layout {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

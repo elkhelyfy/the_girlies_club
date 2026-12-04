@@ -1,0 +1,453 @@
+---
+/**
+ * Workshops: what the studio teaches. Adding or editing one happens in a
+ * modal with only what matters (name, craft, price, length, seats) and the
+ * types inside it: a Sunday atelier can offer Crochet and Painting, each with
+ * its own price, and every guest picks one or both when she books.
+ * Sessions on the calendar are planned from a workshop.
+ */
+import { PiCalendarDots, PiCalendarPlus, PiClock, PiGlobe, PiPencilSimple, PiPlus, PiTicket, PiTrash, PiUsersThree, PiX } from "react-icons/pi";
+import StudioPage from "../../layouts/StudioPage.astro";
+import Kpi from "../../components/dashboard/Kpi.astro";
+import ImageField from "../../components/admin/ImageField.astro";
+import Pic from "../../components/ui/Pic.astro";
+import { CRAFTS, LEVELS } from "../../lib/content";
+import { FormError, back, flag, int, oneOf, text } from "../../lib/forms";
+import { imageFromForm, UploadError } from "../../lib/images";
+import { price } from "../../data/site";
+import {
+  deleteWorkshop,
+  fromPrice,
+  getWorkshop,
+  optionsByWorkshop,
+  saveWorkshop,
+  setWorkshopOptions,
+  slugify,
+  workshops,
+  type Workshop,
+  type WorkshopOption,
+} from "../../lib/workshops";
+import { ui } from "../../lib/ui";
+
+const PAGE = "/dashboard/workshops";
+const MAX_TYPES = 12;
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const intent = String(form.get("intent") ?? "");
+  try {
+    if (intent === "delete") {
+      await deleteWorkshop(int(form, "id"));
+      return Astro.redirect(back(PAGE, { saved: "Workshop deleted. Its past sessions keep their details." }));
+    }
+    const id = int(form, "id") || null;
+    const existing = id ? await getWorkshop(id) : undefined;
+    const title = text(form, "title", { max: 80, required: "Give the workshop a name." });
+
+    // The types: rows of name + price, in the order they were typed.
+    const ids = form.getAll("type_id").map((v) => Number(v) || null);
+    const prices = form.getAll("type_price").map((v) => Math.max(0, Math.min(100000, Number.parseInt(String(v), 10) || 0)));
+    const types = form
+      .getAll("type_name")
+      .map((v, i) => ({ id: ids[i] ?? null, name: String(v).trim().slice(0, 60), price: prices[i] ?? 0 }))
+      .filter((t) => t.name)
+      .slice(0, MAX_TYPES);
+
+    // With types, the seat price is the cheapest type, so the calendar shows "from …".
+    const seatPrice = types.length ? Math.min(...types.map((t) => t.price)) : int(form, "price", { min: 0, max: 100000, fallback: 250 });
+
+    const workshopId = await saveWorkshop(id, {
+      slug: existing?.slug ?? slugify(title),
+      title,
+      craft: oneOf(form, "craft", CRAFTS, "Crochet"),
+      level: oneOf(form, "level", LEVELS, (existing?.level as (typeof LEVELS)[number]) ?? "All levels"),
+      duration_min: int(form, "duration_min", { min: 30, max: 600, fallback: 120 }),
+      price: seatPrice,
+      capacity: int(form, "capacity", { min: 1, max: 200, fallback: 10 }),
+      summary: text(form, "summary", { max: 400 }),
+      includes: text(form, "includes", { max: 1000 }),
+      takeaway: text(form, "takeaway", { max: 200 }),
+      image: await imageFromForm(form, "image", existing?.image ?? null),
+      alt: text(form, "alt", { max: 200 }) || title,
+      active: flag(form, "active"),
+      position: existing?.position ?? (await workshops({ includeInactive: true })).length + 1,
+    });
+    await setWorkshopOptions(workshopId, types);
+    return Astro.redirect(back(PAGE, { saved: id ? `“${title}” saved.` : `“${title}” added.` }));
+  } catch (e) {
+    if (e instanceof FormError || e instanceof UploadError) return Astro.redirect(back(PAGE, { error: e.message }));
+    throw e;
+  }
+}
+
+const list = await workshops({ includeInactive: true });
+const types = await optionsByWorkshop();
+const openId = Astro.url.searchParams.get("edit") ?? (Astro.url.searchParams.has("new") ? "new" : null);
+
+const active = list.filter((w) => w.active).length;
+const upcoming = list.reduce((n, w) => n + (w.upcoming_count ?? 0), 0);
+const seatsAhead = list.reduce((n, w) => n + (w.booked_upcoming ?? 0), 0);
+const kpis = [
+  { Icon: PiGlobe, label: "On the website", value: active, note: `of ${list.length} workshop${list.length === 1 ? "" : "s"}`, href: undefined },
+  { Icon: PiCalendarDots, label: "Upcoming sessions", value: upcoming, note: "on the calendar", href: "/dashboard/events" },
+  { Icon: PiTicket, label: "Seats booked", value: seatsAhead, note: "for upcoming sessions", href: "/dashboard/reservations" },
+];
+
+const hours = (min: number) => (min % 60 ? `${Math.floor(min / 60)}h${String(min % 60).padStart(2, "0")}` : `${min / 60}h`);
+const blank: Partial<Workshop> = { active: 1, craft: "Crochet", level: "All levels", duration_min: 120, price: 250, capacity: 10 };
+const editors: { key: string; w: Partial<Workshop>; options: WorkshopOption[] }[] = [
+  { key: "new", w: blank, options: [] },
+  ...list.map((w) => ({ key: String(w.id), w, options: types.get(w.id) ?? [] })),
+];
+---
+
+<StudioPage title="Workshops" intro="What the studio teaches. Add a workshop in a few seconds; give it types (Crochet, Painting…) when guests choose what they make.">
+  <!-- KPIs: three numbers, nothing to decode -->
+  <div class="mb-6 grid gap-2.5 sm:grid-cols-3 sm:gap-3">
+    {kpis.map((k) => <Kpi Icon={k.Icon} value={k.value} label={k.label} note={k.note} href={k.href} />)}
+  </div>
+
+  <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+    <h2 class={ui.h2}>Your workshops</h2>
+    <button type="button" class={ui.btn} data-open-dialog="wk-new">
+      <PiPlus className="size-4" aria-hidden="true" /> New workshop
+    </button>
+  </div>
+
+  {
+    list.length === 0 ? (
+      <div class={ui.empty}>
+        <p>No workshops yet.</p>
+        <button type="button" class={`${ui.btnSm} mt-4`} data-open-dialog="wk-new">
+          <PiPlus className="size-4" aria-hidden="true" /> Add your first workshop
+        </button>
+      </div>
+    ) : (
+      <ul class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {list.map((w) => {
+          const opts = types.get(w.id) ?? [];
+          return (
+            <li class:list={["flex flex-col overflow-hidden rounded-3xl bg-cream-50 ring-1 ring-wine-600/10", !w.active && "opacity-65"]}>
+              <button
+                type="button"
+                class="relative block aspect-[16/9] w-full cursor-pointer overflow-hidden bg-wine-100 text-left"
+                data-open-dialog={`wk-${w.id}`}
+                aria-label={`Edit ${w.title}`}
+              >
+                {w.image && <Pic src={w.image} alt={w.alt} widths={[360, 560]} sizes="360px" class="size-full object-cover" />}
+                <span class={`${ui.chip} absolute top-3 left-3 bg-wine-600 text-cream-100`} lang="fr">
+                  {w.craft}
+                </span>
+                {!w.active && <span class={`${ui.chip} absolute top-3 right-3 bg-cream-50 text-wine-800`}>Hidden</span>}
+              </button>
+              <div class="flex flex-1 flex-col p-5">
+                <div class="flex items-start justify-between gap-3">
+                  <h3 class="font-display text-xl font-semibold text-wine-800">{w.title}</h3>
+                  <p class="shrink-0 text-right text-sm font-semibold text-wine-700 tabular-nums">
+                    {opts.length > 1 ? `from ${price(fromPrice(w, opts))}` : price(fromPrice(w, opts))}
+                  </p>
+                </div>
+
+                {opts.length > 0 ? (
+                  <ul class="mt-3 flex flex-wrap gap-1.5" aria-label="Types">
+                    {opts.map((o) => (
+                      <li class="rounded-full bg-wine-100 px-2.5 py-1 text-xs font-medium text-wine-800">
+                        {o.name} · <span class="tabular-nums">{price(o.price)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p class="mt-2 text-xs text-wine-950/50">One price per seat · no types</p>
+                )}
+
+                <ul class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-wine-950/70">
+                  <li class="flex items-center gap-1.5">
+                    <PiClock className="size-4 text-wine-500" aria-hidden="true" />
+                    {hours(w.duration_min)}
+                  </li>
+                  <li class="flex items-center gap-1.5">
+                    <PiUsersThree className="size-4 text-wine-500" aria-hidden="true" />
+                    {w.capacity} seats
+                  </li>
+                  <li class="text-wine-950/50">
+                    {w.upcoming_count} upcoming session{w.upcoming_count === 1 ? "" : "s"}
+                  </li>
+                </ul>
+
+                <div class="mt-auto flex flex-wrap gap-2 pt-4">
+                  <a href={`/dashboard/events/new?workshop=${w.id}`} class={ui.btnSm}>
+                    <PiCalendarPlus className="size-4" aria-hidden="true" /> Plan a session
+                  </a>
+                  <button type="button" class={ui.btnGhostSm} data-open-dialog={`wk-${w.id}`}>
+                    <PiPencilSimple className="size-4" aria-hidden="true" /> Edit
+                  </button>
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    )
+  }
+
+  <!-- One modal per workshop, plus one for a new workshop. -->
+  {
+    editors.map(({ key, w, options }) => (
+      <dialog
+        id={`wk-${key}`}
+        class="wk-dialog m-auto max-h-[92dvh] w-[min(640px,calc(100vw-1.5rem))] overflow-y-auto rounded-3xl border-0 bg-cream-50 p-0 text-wine-950 shadow-2xl"
+        aria-labelledby={`wk-${key}-title`}
+        data-autoopen={openId === key ? "" : undefined}
+      >
+        <form method="post" enctype="multipart/form-data" class="flex flex-col">
+          <input type="hidden" name="id" value={w.id ?? ""} />
+
+          <header class="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-wine-600/10 bg-cream-50/95 px-4 py-4 backdrop-blur sm:px-6">
+            <div>
+              <p class={ui.eyebrow}>{w.id ? "edit workshop" : "new workshop"}</p>
+              <h2 id={`wk-${key}-title`} class={ui.h2}>
+                {w.title ?? "Add a workshop"}
+              </h2>
+            </div>
+            <button
+              type="button"
+              class="grid size-10 place-items-center rounded-full text-wine-700 transition-colors hover:bg-wine-100"
+              data-close-dialog
+              aria-label="Close"
+            >
+              <PiX className="size-5" aria-hidden="true" />
+            </button>
+          </header>
+
+          <div class="space-y-5 px-4 py-5 sm:px-6">
+            <label class={ui.label}>
+              Name
+              <input name="title" required maxlength="80" value={w.title ?? ""} class={ui.input} placeholder="Sunday atelier" autofocus />
+            </label>
+
+            <div class="grid grid-cols-2 gap-4 sm:grid-cols-3">
+              <label class={`${ui.label} col-span-2 sm:col-span-1`}>
+                Craft
+                <select name="craft" class={ui.input}>
+                  {CRAFTS.map((c) => (
+                    <option selected={w.craft === c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+              <label class={ui.label}>
+                Length (min)
+                <input type="number" name="duration_min" min="30" max="600" step="15" value={w.duration_min} class={ui.input} />
+              </label>
+              <label class={ui.label}>
+                Seats
+                <input type="number" name="capacity" min="1" max="200" value={w.capacity} class={ui.input} />
+              </label>
+            </div>
+
+            <!-- Types inside the workshop -->
+            <fieldset class="min-w-0 rounded-2xl bg-wine-50 p-3 sm:p-4" data-types>
+              <legend class="sr-only">Types</legend>
+              <div class="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p class="text-sm font-semibold text-wine-900">Types inside this workshop</p>
+                  <p class="text-xs text-wine-950/55">Optional. Each guest picks one or several, and pays the sum.</p>
+                </div>
+                <button type="button" class={ui.btnGhostSm} data-add-type>
+                  <PiPlus className="size-4" aria-hidden="true" /> Add a type
+                </button>
+              </div>
+
+              <ul class="mt-3 space-y-2 empty:hidden" data-type-list>
+                {options.map((o) => (
+                  <li class="flex items-center gap-1.5 sm:gap-2" data-type-row>
+                    <input type="hidden" name="type_id" value={o.id} />
+                    <input name="type_name" maxlength="60" value={o.name} class={`${ui.input} min-w-0 flex-1`} aria-label="Type name" required />
+                    <label class="relative w-24 shrink-0 sm:w-32">
+                      <span class="sr-only">Price</span>
+                      <input type="number" name="type_price" min="0" max="100000" value={o.price} class={`${ui.input} pr-10 text-right tabular-nums`} />
+                      <span class="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-wine-950/50">DH</span>
+                    </label>
+                    <button type="button" class="grid size-10 shrink-0 place-items-center rounded-full text-wine-700 hover:bg-wine-100" data-remove-type aria-label={`Remove ${o.name}`}>
+                      <PiTrash className="size-4" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+
+              <template data-type-template>
+                <li class="flex items-center gap-1.5 sm:gap-2" data-type-row>
+                  <input type="hidden" name="type_id" value="" />
+                  <input name="type_name" maxlength="60" class={`${ui.input} min-w-0 flex-1`} aria-label="Type name" placeholder="Crochet" required />
+                  <label class="relative w-24 shrink-0 sm:w-32">
+                    <span class="sr-only">Price</span>
+                    <input type="number" name="type_price" min="0" max="100000" value={w.price ?? 250} class={`${ui.input} pr-10 text-right tabular-nums`} />
+                    <span class="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-wine-950/50">DH</span>
+                  </label>
+                  <button type="button" class="grid size-10 shrink-0 place-items-center rounded-full text-wine-700 hover:bg-wine-100" data-remove-type aria-label="Remove this type">
+                    <PiTrash className="size-4" aria-hidden="true" />
+                  </button>
+                </li>
+              </template>
+
+              <div class="mt-4" data-seat-price hidden={options.length > 0}>
+                <label class={ui.label}>
+                  Price per seat (DH)
+                  <input type="number" name="price" min="0" max="100000" value={w.price} class={`${ui.input} max-w-40`} />
+                </label>
+              </div>
+            </fieldset>
+
+            <label class="flex items-center gap-2 text-sm font-medium text-wine-900">
+              <input type="checkbox" name="active" checked={w.active === 1} class="size-4 accent-wine-600" /> Show on the website
+            </label>
+
+            <details class="group rounded-2xl ring-1 ring-wine-600/10">
+              <summary class="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-semibold text-wine-900">
+                Website details <span class="text-xs font-normal text-wine-950/50">photo, summary, level · optional</span>
+              </summary>
+              <div class="space-y-4 border-t border-wine-600/10 p-4">
+                <label class={ui.label}>
+                  Summary <span class={ui.hint}>Two sentences is plenty.</span>
+                  <textarea name="summary" maxlength="400" class={ui.textarea}>{w.summary ?? ""}</textarea>
+                </label>
+                <div class="grid gap-4 sm:grid-cols-2">
+                  <label class={ui.label}>
+                    Level
+                    <select name="level" class={ui.input}>
+                      {LEVELS.map((l) => (
+                        <option selected={w.level === l}>{l}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label class={ui.label}>
+                    She leaves with
+                    <input name="takeaway" maxlength="200" value={w.takeaway ?? ""} class={ui.input} />
+                  </label>
+                </div>
+                <label class={ui.label}>
+                  On the table <span class={ui.hint}>One item per line.</span>
+                  <textarea name="includes" maxlength="1000" class={ui.textarea} placeholder={"Yarn and hook\nAcrylic paints\nPause café"}>{w.includes ?? ""}</textarea>
+                </label>
+                <ImageField name="image" label="Photo" current={w.image} />
+                <label class={ui.label}>
+                  Photo description
+                  <input name="alt" maxlength="200" value={w.alt ?? ""} class={ui.input} />
+                </label>
+              </div>
+            </details>
+          </div>
+
+          <footer class="sticky bottom-0 flex flex-wrap items-center gap-3 border-t border-wine-600/10 bg-cream-50/95 px-4 py-4 backdrop-blur sm:px-6">
+            <button class={ui.btn} name="intent" value="save">
+              {w.id ? "Save" : "Add workshop"}
+            </button>
+            <button type="button" class={ui.btnGhost} data-close-dialog>
+              Cancel
+            </button>
+            {w.id && (
+              <button
+                class={`${ui.btnDangerSm} ml-auto`}
+                name="intent"
+                value="delete"
+                formnovalidate
+                data-confirm={`Delete “${w.title}”? Its sessions keep their details.`}
+              >
+                Delete
+              </button>
+            )}
+          </footer>
+        </form>
+      </dialog>
+    ))
+  }
+</StudioPage>
+
+<style is:global>
+  [data-seat-price][hidden] {
+    display: none;
+  }
+
+  .wk-dialog::backdrop {
+    background: rgb(44 0 14 / 0.45);
+    backdrop-filter: blur(3px);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .wk-dialog[open] {
+      animation: wk-in 0.2s cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    @keyframes wk-in {
+      from {
+        opacity: 0;
+        transform: translateY(8px) scale(0.98);
+      }
+    }
+  }
+</style>
+
+<script>
+  // Delegated on the document: the studio swaps the page content after every
+  // save, so listeners on the elements themselves would be lost.
+  const dialogOf = (el: Element) => el.closest("dialog");
+
+  function syncSeatPrice(dialog: HTMLDialogElement) {
+    const hasTypes = dialog.querySelectorAll("[data-type-list] [data-type-row]").length > 0;
+    const seat = dialog.querySelector<HTMLElement>("[data-seat-price]");
+    if (seat) seat.hidden = hasTypes;
+  }
+
+  document.addEventListener("click", (event) => {
+    const target = event.target as Element;
+
+    const opener = target.closest<HTMLElement>("[data-open-dialog]");
+    if (opener) {
+      const dialog = document.getElementById(opener.dataset.openDialog!) as HTMLDialogElement | null;
+      dialog?.showModal();
+      return;
+    }
+
+    if (target.closest("[data-close-dialog]")) {
+      dialogOf(target)?.close();
+      return;
+    }
+
+    if (target.closest("[data-add-type]")) {
+      const dialog = dialogOf(target);
+      const list = dialog?.querySelector("[data-type-list]");
+      const tpl = dialog?.querySelector<HTMLTemplateElement>("[data-type-template]");
+      if (!dialog || !list || !tpl || list.children.length >= 12) return;
+      const row = tpl.content.firstElementChild!.cloneNode(true) as HTMLElement;
+      list.append(row);
+      row.querySelector<HTMLInputElement>("input[name=type_name]")?.focus();
+      syncSeatPrice(dialog);
+      return;
+    }
+
+    const remove = target.closest("[data-remove-type]");
+    if (remove) {
+      const dialog = dialogOf(remove);
+      remove.closest("[data-type-row]")?.remove();
+      if (dialog) syncSeatPrice(dialog);
+      return;
+    }
+
+    // A click on the backdrop (the dialog itself, outside its content) closes it.
+    if (target instanceof HTMLDialogElement && target.classList.contains("wk-dialog")) {
+      const r = target.getBoundingClientRect();
+      const e = event as MouseEvent;
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) target.close();
+    }
+  });
+
+  // ?new or ?edit=<id> opens the matching modal, on load and after a background save.
+  const autoOpen = () => {
+    const d = document.querySelector<HTMLDialogElement>("dialog[data-autoopen]:not([open])");
+    if (d) {
+      d.removeAttribute("data-autoopen");
+      d.showModal();
+    }
+  };
+  autoOpen();
+  new MutationObserver(autoOpen).observe(document.body, { childList: true, subtree: true });
+</script>

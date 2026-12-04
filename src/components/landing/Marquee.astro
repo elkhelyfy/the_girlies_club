@@ -1,0 +1,33 @@
+---
+/** A slow ribbon of what happens at the table. */
+import { PiFlowerTulipFill } from "react-icons/pi";
+
+const words = [
+  "Crochet",
+  "Peinture sur verre",
+  "Broderie",
+  "Tote bags",
+  "Pause café",
+  "100% femmes",
+  "On se déplace",
+  "Girls' night in",
+];
+---
+
+<div class="grain relative overflow-hidden bg-wine-600 py-5 text-cream-200 sm:py-6">
+  <p class="sr-only">{words.join(", ")}</p>
+  <div class="animate-marquee flex w-max hover:[animation-play-state:paused]" aria-hidden="true">
+    {
+      [0, 1].map(() => (
+        <ul class="flex shrink-0 items-center">
+          {words.map((word) => (
+            <li class="flex items-center">
+              <span class="font-display px-6 text-2xl font-medium whitespace-nowrap italic sm:text-3xl">{word}</span>
+              <PiFlowerTulipFill className="size-6 text-wine-300" />
+            </li>
+          ))}
+        </ul>
+      ))
+    }
+  </div>
+</div>

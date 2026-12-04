@@ -1,0 +1,134 @@
+---
+/** The owner's numbers: money in, seats filled, what sells and who comes back. */
+import StudioPage from "../../layouts/StudioPage.astro";
+import { price } from "../../data/site";
+import { byCraft, loyaltyHealth, monthLabel, monthly, topWorkshops } from "../../lib/reports";
+import { passCounts } from "../../lib/passes";
+import { ui } from "../../lib/ui";
+
+const s = Astro.locals.settings;
+const seatPrice = 250;
+const [months, crafts, tops, health, passes] = await Promise.all([monthly(6, seatPrice), byCraft(), topWorkshops(), loyaltyHealth(), passCounts()]);
+const passMonthly = passes.active * (Number.parseInt(s.membership_price, 10) || 0);
+const income = (m: (typeof months)[number]) => m.bookings_paid + m.private_paid + m.gifts_sold;
+const peak = Math.max(1, ...months.map(income));
+const thisMonth = months[months.length - 1];
+const fill = (seats: number, cap: number) => (cap ? Math.round((seats / cap) * 100) : 0);
+const total6 = months.reduce((n, m) => n + income(m), 0);
+---
+
+<StudioPage title="Reports" intro="Income from bookings, private parties and gift cards, how full the tables are, and who comes back. Owner only.">
+  <ul class="mb-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
+    <li class="grain rounded-3xl bg-wine-600 p-5 text-cream-100">
+      <p class="text-sm text-cream-200/80">This month</p>
+      <p class="font-display text-3xl font-bold tabular-nums">{price(income(thisMonth))}</p>
+      <p class="text-xs text-cream-200/70">+ {price(passMonthly)} from {passes.active} active pass{passes.active === 1 ? "" : "es"}</p>
+    </li>
+    <li class={ui.panel}>
+      <p class="text-sm text-wine-950/60">Last 6 months</p>
+      <p class="font-display text-3xl font-bold text-wine-800 tabular-nums">{price(total6)}</p>
+      <p class="text-xs text-wine-950/50">Paid bookings, private events, gift cards</p>
+    </li>
+    <li class={ui.panel}>
+      <p class="text-sm text-wine-950/60">Tables filled this month</p>
+      <p class="font-display text-3xl font-bold text-wine-800 tabular-nums">{fill(thisMonth.seats, thisMonth.capacity)}%</p>
+      <p class="text-xs text-wine-950/50">{thisMonth.seats} of {thisMonth.capacity} seats · {thisMonth.sessions} sessions</p>
+    </li>
+    <li class={ui.panel}>
+      <p class="text-sm text-wine-950/60">Come back for more</p>
+      <p class="font-display text-3xl font-bold text-wine-800 tabular-nums">{health.returning}</p>
+      <p class="text-xs text-wine-950/50">members with 2+ workshops · no-shows {health.noShowRate}%</p>
+    </li>
+  </ul>
+
+  <!-- income by month -->
+  <section class={`${ui.panel} mb-6`}>
+    <p class={ui.eyebrow}>money in</p>
+    <h2 class={ui.h2}>Income by month</h2>
+    <div class="mt-5 flex flex-wrap gap-4 text-xs text-wine-950/60">
+      <span class="flex items-center gap-1.5"><i class="size-3 rounded-sm bg-wine-600"></i>Bookings paid</span>
+      <span class="flex items-center gap-1.5"><i class="size-3 rounded-sm bg-wine-300"></i>Private events</span>
+      <span class="flex items-center gap-1.5"><i class="size-3 rounded-sm bg-honey"></i>Gift cards</span>
+    </div>
+    <div class="mt-4 grid h-56 grid-cols-6 items-end gap-3 sm:gap-6" role="img" aria-label="Income by month for the last six months">
+      {
+        months.map((m) => (
+          <div class="flex h-full flex-col items-center justify-end gap-2">
+            <span class="text-xs font-semibold tabular-nums text-wine-800">{income(m) ? price(income(m)) : ""}</span>
+            <div class="flex w-full max-w-16 flex-col-reverse overflow-hidden rounded-t-xl bg-wine-50" style={`height:${Math.max(4, (income(m) / peak) * 100)}%`}>
+              <div class="bg-wine-600" style={`height:${income(m) ? (m.bookings_paid / income(m)) * 100 : 0}%`}></div>
+              <div class="bg-wine-300" style={`height:${income(m) ? (m.private_paid / income(m)) * 100 : 0}%`}></div>
+              <div class="bg-honey" style={`height:${income(m) ? (m.gifts_sold / income(m)) * 100 : 0}%`}></div>
+            </div>
+            <span class="text-xs text-wine-950/55">{monthLabel(m.month)}</span>
+          </div>
+        ))
+      }
+    </div>
+    <div class="mt-6 overflow-x-auto">
+      <table class={ui.table}>
+        <thead>
+          <tr>
+            <th class={ui.th}>Month</th><th class={ui.th}>Sessions</th><th class={ui.th}>Seats filled</th><th class={ui.th}>Bookings</th>
+            <th class={ui.th}>Private</th><th class={ui.th}>Gift cards</th><th class={ui.th}>New members</th>
+          </tr>
+        </thead>
+        <tbody>
+          {months.map((m) => (
+            <tr>
+              <td class={`${ui.td} font-medium`}>{monthLabel(m.month)}</td>
+              <td class={`${ui.td} tabular-nums`}>{m.sessions}</td>
+              <td class={`${ui.td} tabular-nums`}>{m.seats}/{m.capacity} <span class="text-wine-950/45">({fill(m.seats, m.capacity)}%)</span></td>
+              <td class={`${ui.td} tabular-nums`}>{price(m.bookings_paid)}</td>
+              <td class={`${ui.td} tabular-nums`}>{price(m.private_paid)}</td>
+              <td class={`${ui.td} tabular-nums`}>{price(m.gifts_sold)}</td>
+              <td class={`${ui.td} tabular-nums`}>{m.new_members}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="grid grid-cols-1 gap-6 xl:grid-cols-2">
+    <section class={ui.panel}>
+      <p class={ui.eyebrow}>what sells</p>
+      <h2 class={ui.h2}>By craft</h2>
+      {
+        crafts.length ? (
+          <ul class="mt-5 space-y-4">
+            {crafts.map((c) => (
+              <li>
+                <div class="flex justify-between text-sm"><span class="font-medium" lang="fr">{c.craft}</span><span class="tabular-nums text-wine-950/60">{c.seats} seats · {c.sessions} sessions · {price(c.revenue)}</span></div>
+                <div class="mt-1.5 h-2 overflow-hidden rounded-full bg-wine-100"><div class="h-full rounded-full bg-wine-600" style={`width:${fill(c.seats, c.capacity)}%`}></div></div>
+                <p class="mt-0.5 text-xs text-wine-950/45">{fill(c.seats, c.capacity)}% full on average</p>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p class={`${ui.empty} mt-4`}>No sessions yet.</p>
+        )
+      }
+    </section>
+    <section class={ui.panel}>
+      <p class={ui.eyebrow}>favourites</p>
+      <h2 class={ui.h2}>Top workshop formats</h2>
+      {
+        tops.length ? (
+          <ol class="mt-5 space-y-3">
+            {tops.map((w, i) => (
+              <li class="flex items-center gap-3">
+                <span class="font-display grid size-8 shrink-0 place-items-center rounded-full bg-wine-100 text-sm font-bold text-wine-700">{i + 1}</span>
+                <span class="min-w-0 flex-1 truncate text-sm font-medium">{w.title}</span>
+                <span class="shrink-0 text-sm tabular-nums text-wine-950/60">{w.seats} seats · {fill(w.seats, w.capacity)}%</span>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p class={`${ui.empty} mt-4`}>No sessions yet.</p>
+        )
+      }
+      <p class="mt-5 text-xs text-wine-950/50">Gift card seats are valued at {price(seatPrice)} each. Pass income is monthly and shown separately.</p>
+    </section>
+  </div>
+</StudioPage>

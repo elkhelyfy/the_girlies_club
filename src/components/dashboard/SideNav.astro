@@ -1,0 +1,94 @@
+---
+/** The grouped sidebar menu. Only links the account's role may open are shown. */
+import type { IconType } from "react-icons";
+import { canOpen } from "../../lib/roles";
+
+export type NavLink = { href: string; label: string; Icon: IconType; badge?: number; tag?: string };
+export type NavGroup = { heading: string; links: NavLink[] };
+
+interface Props {
+  groups: NavGroup[];
+  tone: "light" | "dark";
+}
+
+const { groups, tone } = Astro.props;
+const user = Astro.locals.user;
+const path = Astro.url.pathname;
+const dark = tone === "dark";
+
+const isCurrent = (href: string) => (href === "/dashboard" ? path === "/dashboard" || path === "/dashboard/" : path === href || path.startsWith(href + "/"));
+const visible = groups
+  .map((g) => ({ ...g, links: g.links.filter((l) => !l.href.startsWith("/dashboard") || canOpen(user, l.href)) }))
+  .filter((g) => g.links.length > 0);
+---
+
+<nav
+  class:list={[
+    "flex-1 space-y-5 overflow-y-auto px-3 pb-6 [scrollbar-width:thin]",
+    dark ? "[scrollbar-color:rgb(248_234_205/0.2)_transparent]" : "[scrollbar-color:rgb(177_2_61/0.2)_transparent]",
+  ]}
+  aria-label="Dashboard navigation"
+>
+  {
+    visible.map((group) => (
+      <div>
+        <p data-collapse-hide class:list={["px-3 pb-2 text-[0.68rem] font-semibold tracking-[0.18em] uppercase", dark ? "text-cream-200/45" : "text-wine-950/40"]}>
+          {group.heading}
+        </p>
+        <ul class="space-y-0.5">
+          {group.links.map((link) => {
+            const on = isCurrent(link.href);
+            const Icon = link.Icon;
+            const badge = link.badge ?? 0;
+            return (
+              <li>
+                <a
+                  href={link.href}
+                  data-nav-link
+                  title={link.label}
+                  aria-current={on ? "page" : undefined}
+                  class:list={[
+                    "group relative flex h-10 items-center gap-3 rounded-xl px-3 text-[0.9rem] font-medium transition-colors",
+                    dark
+                      ? on
+                        ? "bg-cream-200 text-wine-800"
+                        : "text-cream-100/80 hover:bg-cream-200/10 hover:text-cream-100"
+                      : on
+                        ? "bg-wine-600 text-cream-100 shadow-[0_10px_20px_-12px] shadow-wine-700"
+                        : "text-wine-900/75 hover:bg-wine-100 hover:text-wine-700",
+                  ]}
+                >
+                  <Icon className="size-5 shrink-0" aria-hidden="true" />
+                  <span class="flex-1 truncate" data-collapse-hide>{link.label}</span>
+                  {badge > 0 && (
+                    <span
+                      data-nav-badge
+                      class:list={[
+                        "grid h-5 min-w-5 place-items-center rounded-full px-1.5 text-[0.7rem] font-semibold tabular-nums",
+                        dark ? "bg-honey text-wine-950" : on ? "bg-cream-100 text-wine-700" : "bg-wine-600 text-cream-100",
+                      ]}
+                      aria-label={`${badge} waiting`}
+                    >
+                      {badge}
+                    </span>
+                  )}
+                  {link.tag && (
+                    <span
+                      data-collapse-hide
+                      class:list={[
+                        "rounded-full px-2 py-0.5 text-[0.7rem] font-semibold tabular-nums",
+                        on ? "bg-cream-100/20 text-cream-100" : "bg-wine-100 text-wine-700",
+                      ]}
+                    >
+                      {link.tag}
+                    </span>
+                  )}
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    ))
+  }
+</nav>

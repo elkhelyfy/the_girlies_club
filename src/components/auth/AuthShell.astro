@@ -1,0 +1,132 @@
+---
+/**
+ * Split-screen frame for /login and /register, in the landing page style:
+ * a burgundy brand panel (logo, arched photo, perks) beside a cream form.
+ */
+import type { ImageMetadata } from "astro";
+import { Image } from "astro:assets";
+import type { IconType } from "react-icons";
+import { PiArrowLeft, PiHeartFill, PiInstagramLogo, PiSparkleFill } from "react-icons/pi";
+import logoCream from "../../assets/logo-wordmark.png";
+import { site } from "../../data/site";
+
+interface Props {
+  /** Handwritten line above the panel title. */
+  script: string;
+  panelTitle: string;
+  panelAccent: string;
+  perks: { Icon: IconType; text: string }[];
+  image: ImageMetadata;
+  imageAlt: string;
+  sticker: [string, string];
+}
+
+const { script, panelTitle, panelAccent, perks, image, imageAlt, sticker } = Astro.props;
+const s = Astro.locals.settings;
+---
+
+<div class="min-h-dvh bg-cream-100 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
+  <!-- brand panel -->
+  <aside class="grain relative overflow-hidden bg-wine-700 text-cream-100 lg:sticky lg:top-0 lg:h-dvh">
+    <!-- decorations -->
+    <div aria-hidden="true" class="pointer-events-none absolute inset-0">
+      <div class="absolute -top-32 -right-24 size-[26rem] rounded-full bg-wine-500/40 blur-3xl"></div>
+      <div class="absolute -bottom-40 -left-24 size-[24rem] rounded-full bg-wine-900/60 blur-3xl"></div>
+      <div class="dots absolute top-24 right-10 hidden h-24 w-32 text-cream-200/25 lg:block"></div>
+      <div class="dots absolute bottom-16 left-8 hidden size-24 text-cream-200/20 lg:block"></div>
+      <PiSparkleFill className="absolute top-[18%] left-[10%] hidden size-6 text-wine-300 lg:block" />
+      <PiSparkleFill className="absolute right-[14%] bottom-[30%] hidden size-4 text-honey lg:block" />
+    </div>
+
+    <div class="relative flex h-full flex-col px-6 py-6 sm:px-10 lg:px-14 lg:py-10">
+      <div class="flex items-center justify-between gap-4">
+        <a href="/" aria-label={`${site.name} — home`}>
+          <Image src={logoCream} alt={site.name} width={110} densities={[1, 2]} loading="eager" class="h-auto w-[78px] lg:w-[96px]" />
+        </a>
+        <a
+          href="/"
+          class="inline-flex items-center gap-1.5 rounded-full border border-cream-200/30 px-4 py-2 text-sm font-medium text-cream-200 transition-colors hover:bg-cream-200 hover:text-wine-800"
+        >
+          <PiArrowLeft className="size-4" aria-hidden="true" /> Back to site
+        </a>
+      </div>
+
+      <!-- full panel content: desktop only -->
+      <div class="my-auto hidden pt-10 lg:block">
+        <div class="grid grid-cols-[1fr_0.8fr] items-center gap-10 xl:gap-14">
+          <div>
+            <p class="font-script text-3xl text-wine-200">{script}</p>
+            <p class="font-display mt-2 text-4xl leading-[1.05] font-bold text-balance xl:text-5xl">
+              {panelTitle}
+              <span class="block italic text-cream-200">{panelAccent}</span>
+            </p>
+            <ul class="mt-9 space-y-4">
+              {
+                perks.map(({ Icon, text }) => (
+                  <li class="flex items-start gap-3.5 text-[0.95rem] leading-snug text-cream-100/90">
+                    <span class="grid size-9 shrink-0 place-items-center rounded-xl bg-cream-200 text-wine-700">
+                      <Icon className="size-5" aria-hidden="true" />
+                    </span>
+                    <span class="pt-1.5">{text}</span>
+                  </li>
+                ))
+              }
+            </ul>
+          </div>
+
+          <div class="relative">
+            <div class="absolute -inset-2.5 rounded-(--radius-arch) border-2 border-dashed border-cream-200/35" aria-hidden="true"></div>
+            <Image
+              src={image}
+              alt={imageAlt}
+              widths={[300, 460, 620]}
+              sizes="(min-width: 1280px) 300px, 240px"
+              loading="eager"
+              class="relative aspect-[3/4] w-full rounded-(--radius-arch) object-cover shadow-2xl shadow-wine-950/60"
+            />
+            <!-- starburst sticker -->
+            <div class="absolute -bottom-6 -left-8 size-28 -rotate-12" aria-hidden="true">
+              <svg viewBox="0 0 100 100" class="size-full text-cream-200 drop-shadow-lg">
+                <polygon
+                  fill="currentColor"
+                  points="50,2 58,16 73,8 74,25 91,22 85,38 99,46 86,57 95,72 78,73 79,90 63,84 55,98 46,86 32,96 28,80 11,82 16,66 2,58 14,47 4,33 21,30 18,14 35,18 41,3"
+                ></polygon>
+              </svg>
+              <span class="font-display absolute inset-0 grid place-items-center text-center text-sm leading-none font-bold text-wine-700 italic">
+                {sticker[0]}<br />{sticker[1]}
+              </span>
+            </div>
+            <span class="absolute -top-4 -right-4 grid size-12 place-items-center rounded-full bg-cream-200 text-wine-600 shadow-lg" aria-hidden="true">
+              <PiHeartFill className="size-6" />
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- compact banner: mobile & tablet -->
+      <div class="pt-8 pb-4 lg:hidden">
+        <p class="font-script text-2xl text-wine-200">{script}</p>
+        <p class="font-display mt-1 text-3xl leading-tight font-bold sm:text-4xl">
+          {panelTitle} <span class="italic text-cream-200">{panelAccent}</span>
+        </p>
+      </div>
+
+      <p class="mt-auto hidden items-center gap-2 pt-10 text-sm text-cream-200/70 lg:flex">
+        <PiInstagramLogo className="size-4" aria-hidden="true" />
+        <a href={s.instagramUrl} target="_blank" rel="noopener" class="hover:text-cream-100">{s.handle}</a>
+        <span aria-hidden="true">·</span>
+        <span lang="fr">{s.motto}</span>
+      </p>
+    </div>
+  </aside>
+
+  <!-- form side -->
+  <main id="main" class="relative flex items-start justify-center px-5 py-10 sm:px-8 sm:py-14 lg:items-center lg:py-16">
+    <div aria-hidden="true" class="pointer-events-none absolute inset-0 overflow-hidden">
+      <div class="absolute -top-24 right-0 size-72 rounded-full bg-wine-100 blur-3xl"></div>
+    </div>
+    <div class="relative w-full max-w-md">
+      <slot />
+    </div>
+  </main>
+</div>

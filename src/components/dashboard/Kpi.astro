@@ -1,0 +1,55 @@
+---
+/**
+ * One compact number for a dashboard: icon, value, label, an optional note.
+ * A link when `href` is set; `active` rings it (e.g. the filter it applies);
+ * `hot` fills it in burgundy for something that needs doing now.
+ */
+import type { IconType } from "react-icons";
+import { PiArrowUpRight } from "react-icons/pi";
+
+interface Props {
+  Icon: IconType;
+  value: string | number;
+  unit?: string;
+  label: string;
+  note?: string;
+  href?: string;
+  active?: boolean;
+  hot?: boolean;
+  /** 0–100: a thin progress bar under the label. */
+  fill?: number;
+}
+
+const { Icon, value, unit, label, note, href, active = false, hot = false, fill } = Astro.props;
+const Tag = href ? "a" : "div";
+---
+
+<Tag
+  href={href}
+  class:list={[
+    "group flex h-full items-center gap-3 rounded-2xl px-3.5 py-3 transition-colors sm:px-4",
+    hot ? "bg-wine-600 text-cream-100" : "bg-cream-50 text-wine-900 ring-1",
+    !hot && (active ? "ring-2 ring-wine-600" : "ring-wine-600/10"),
+    href && (hot ? "hover:bg-wine-700" : "hover:ring-wine-600/30"),
+  ]}
+>
+  <span class:list={["hidden size-9 shrink-0 place-items-center rounded-xl sm:grid", hot ? "bg-cream-200/20 text-cream-100" : "bg-wine-100 text-wine-600"]}>
+    <Icon className="size-[18px]" aria-hidden="true" />
+  </span>
+  <span class="min-w-0 flex-1">
+    <span class="font-display block text-2xl leading-none font-bold tabular-nums">
+      {value}
+      {unit && <small class="text-xs font-medium opacity-60">{unit}</small>}
+    </span>
+    <span class="mt-1 line-clamp-2 text-xs leading-tight font-medium opacity-85">{label}</span>
+    {note && <span class:list={["block truncate text-[0.7rem]", hot ? "text-cream-200/75" : "text-wine-950/50"]}>{note}</span>}
+    {
+      typeof fill === "number" && (
+        <span class="mt-1.5 block h-1 overflow-hidden rounded-full bg-wine-100" aria-hidden="true">
+          <span class="block h-full rounded-full bg-wine-600" style={`width:${Math.max(0, Math.min(100, fill))}%`} />
+        </span>
+      )
+    }
+  </span>
+  {href && <PiArrowUpRight className="hidden size-4 shrink-0 opacity-0 transition-opacity group-hover:opacity-60 sm:block" aria-hidden="true" />}
+</Tag>

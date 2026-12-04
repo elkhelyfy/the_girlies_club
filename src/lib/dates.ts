@@ -37,3 +37,16 @@ export function shiftMonth(y: number, m: number, by: number) {
   const index = y * 12 + (m - 1) + by;
   return { y: Math.floor(index / 12), m: (index % 12) + 1 };
 }
+
+/** The date `by` days after (or before) `isoDate`. */
+export function addDays(isoDate: string, by: number): string {
+  const d = toDate(isoDate);
+  d.setUTCDate(d.getUTCDate() + by);
+  return d.toISOString().slice(0, 10);
+}
+
+/** The Monday of the week `isoDate` is in. */
+export const weekStart = (isoDate: string) => {
+  const { y, m, d } = parts(isoDate);
+  return addDays(isoDate, -mondayIndex(y, m, d));
+};

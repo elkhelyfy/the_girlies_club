@@ -2,20 +2,59 @@
 import { CRAFTS, LEVELS, TONES } from "../../lib/content";
 import { EVENT_STATUS, EVENT_STATUS_KEYS, type EventRow, type Location } from "../../lib/bookings";
 import ImageField from "./ImageField.astro";
+import type { Workshop } from "../../lib/workshops";
 
 interface Props {
   values: Partial<EventRow>;
   locations: Location[];
+  /** Formats to plan the session from (fills in the details). */
+  workshops?: Workshop[];
   submitLabel: string;
   cancelHref: string;
 }
 
-const { values: v, locations, submitLabel, cancelHref } = Astro.props;
+const { values: v, locations, workshops = [], submitLabel, cancelHref } = Astro.props;
 const toneKeys = Object.keys(TONES) as (keyof typeof TONES)[];
 const booked = v.booked ?? 0;
 ---
 
-<form class="form" method="post" enctype="multipart/form-data">
+<form class="form" method="post" enctype="multipart/form-data" data-event-form>
+  <fieldset>
+    <legend>Format & who can book</legend>
+    <div class="form__grid">
+      <label>
+        Workshop format <small>Picking one fills in the name, craft, price, seats and photo</small>
+        <select name="workshop_id" data-workshop-select>
+          <option value="">No format (a one-off)</option>
+          {
+            workshops.map((w) => (
+              <option
+                value={w.id}
+                selected={v.workshop_id === w.id}
+                data-title={w.title}
+                data-craft={w.craft}
+                data-level={w.level}
+                data-price={w.price}
+                data-capacity={w.capacity}
+                data-summary={w.summary}
+                data-duration={w.duration_min}
+              >
+                {w.title} · {w.craft}
+              </option>
+            ))
+          }
+        </select>
+      </label>
+      <label>
+        Who can book
+        <select name="visibility">
+          <option value="public" selected={(v.visibility ?? "public") === "public"}>Everyone (on the calendar)</option>
+          <option value="private" selected={v.visibility === "private"}>Private group (hidden from the calendar)</option>
+        </select>
+      </label>
+    </div>
+  </fieldset>
+
   <fieldset>
     <legend>The workshop</legend>
     <div class="form__grid">
@@ -66,7 +105,7 @@ const booked = v.booked ?? 0;
       </label>
     </div>
     <label>
-      Location <small><a href="/admin/locations?edit=new#form" target="_blank">+ Add a new location</a></small>
+      Location <small><a href="/dashboard/locations?edit=new#form" target="_blank">+ Add a new location</a></small>
       <select name="location_id">
         <option value="">— Not set yet —</option>
         {
@@ -193,3 +232,35 @@ const booked = v.booked ?? 0;
     line-height: 1.35;
   }
 </style>
+
+<script>
+  // Picking a format fills the session in. Fields she already changed are kept
+  // unless she confirms, so nothing she typed is lost by accident.
+  const form = document.querySelector<HTMLFormElement>("[data-event-form]");
+  const select = form?.querySelector<HTMLSelectElement>("[data-workshop-select]");
+  const field = (name: string) => form?.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(`[name="${name}"]`);
+  const addMinutes = (hhmm: string, minutes: number) => {
+    const [h, m] = hhmm.split(":").map(Number);
+    const total = Math.min(23 * 60 + 59, h * 60 + m + minutes);
+    return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+  };
+
+  select?.addEventListener("change", () => {
+    const o = select.selectedOptions[0];
+    if (!o?.value) return;
+    const name = field("name");
+    if (name?.value && name.value !== o.dataset.title && !confirm("Replace the name, price and description with this format's?")) return;
+    const set = (n: string, value: string | undefined) => {
+      const el = field(n);
+      if (el && value !== undefined) el.value = value;
+    };
+    set("name", o.dataset.title);
+    set("craft", o.dataset.craft);
+    set("level", o.dataset.level);
+    set("price", o.dataset.price);
+    set("capacity", o.dataset.capacity);
+    set("blurb", o.dataset.summary);
+    const start = field("start_time")?.value;
+    if (start && o.dataset.duration) set("end_time", addMinutes(start, Number(o.dataset.duration)));
+  });
+</script>

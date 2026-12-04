@@ -1,0 +1,96 @@
+---
+import { getImage } from "astro:assets";
+import { PiFlower, PiFlowerTulip, PiSparkleFill } from "react-icons/pi";
+import { pillars } from "../../data/site";
+import { resolveImage } from "../../lib/images";
+import { workshops as listWorkshops, includesList } from "../../lib/workshops";
+import CraftTabs, { type Craft } from "./CraftTabs";
+import SectionHead from "./SectionHead.astro";
+
+const hours = (min: number) => (min % 60 ? `${Math.floor(min / 60)}h${String(min % 60).padStart(2, "0")}` : `${min / 60} hours`);
+
+// The formats the team manages in the dashboard. Images are optimised here and
+// handed to the React island as plain URLs.
+const formats = await listWorkshops();
+let crafts: Craft[] = (
+  await Promise.all(
+    formats.slice(0, 6).map(async (w) => {
+      const ref = resolveImage(w.image);
+      let image: Craft["image"] | null = null;
+      if (ref?.kind === "asset") {
+        const img = await getImage({ src: ref.image, widths: [420, 640, 880], format: "webp" });
+        image = {
+          src: img.src,
+          srcset: img.srcSet.attribute,
+          width: Number(img.attributes.width ?? ref.image.width),
+          height: Number(img.attributes.height ?? ref.image.height),
+        };
+      } else if (ref?.kind === "media") {
+        image = { src: ref.src, srcset: "", width: 800, height: 1000 };
+      }
+      if (!image) return null;
+      const words = w.title.split(" ");
+      const included = includesList(w).filter((i) => !/pause/i.test(i)).slice(0, 2).join(" and ").toLowerCase();
+      return {
+        id: w.slug,
+        tab: words.length > 2 ? words.slice(-2).join(" ") : words[0],
+        title: [words[0], words.slice(1).join(" ")] as [string, string],
+        body: w.summary,
+        note: `${hours(w.duration_min)}${included ? ` · ${included} included` : ""}`,
+        alt: w.alt,
+        image,
+        href: `/private?workshop=${w.id}`,
+      } satisfies Craft;
+    }),
+  )
+).filter((c): c is NonNullable<typeof c> => c !== null);
+
+// No formats with photos yet: fall back to the copy that ships with the site.
+if (!crafts.length) {
+  const ids = ["glass", "mirror", "tote", "crochet"];
+  const tabs = ["Glass", "Mirror", "Tote bag", "Crochet"];
+  crafts = await Promise.all(
+    pillars.map(async (p, i) => {
+      const img = await getImage({ src: p.image, widths: [420, 640, 880], format: "webp" });
+      return {
+        id: ids[i] ?? `craft-${i}`,
+        tab: tabs[i] ?? p.title[0],
+        title: [p.title[0], p.title[1]] as [string, string],
+        body: p.body,
+        note: p.note,
+        alt: p.alt,
+        image: {
+          src: img.src,
+          srcset: img.srcSet.attribute,
+          width: Number(img.attributes.width ?? p.image.width),
+          height: Number(img.attributes.height ?? p.image.height),
+        },
+      };
+    }),
+  );
+}
+---
+
+<section id="workshops" class="grain relative overflow-hidden bg-wine-800 py-24 sm:py-28 lg:py-32">
+  <div aria-hidden="true" class="pointer-events-none absolute -top-48 left-1/2 size-[44rem] -translate-x-1/2 rounded-full bg-wine-600/40 blur-3xl"></div>
+  <!-- daisy line-art scattered like the fashion-week template -->
+  <div aria-hidden="true" class="pointer-events-none absolute inset-0 text-wine-500/40">
+    <PiFlower className="absolute top-16 left-[6%] size-20 rotate-12" />
+    <PiFlowerTulip className="absolute top-[40%] -left-6 size-28 -rotate-12" />
+    <PiFlower className="absolute right-[5%] bottom-24 size-24 -rotate-6" />
+    <PiFlowerTulip className="absolute top-24 right-[8%] size-16 rotate-12" />
+    <PiSparkleFill className="absolute top-[30%] right-[18%] size-5 text-wine-300/70" />
+    <PiSparkleFill className="absolute bottom-[20%] left-[16%] size-4 text-honey/70" />
+  </div>
+  <div class="relative mx-auto max-w-6xl px-5 sm:px-8">
+    <SectionHead
+      script="pick your craft"
+      tone="dark"
+      lede="Two hours, one finished piece, every material included. Choose what feels like you today."
+    >
+      Workshops made for <span class="italic text-wine-300">making memories</span>
+    </SectionHead>
+
+    <CraftTabs client:visible crafts={crafts} />
+  </div>
+</section>

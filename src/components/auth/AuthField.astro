@@ -1,0 +1,34 @@
+---
+/** Labelled input with a leading icon, for the auth forms. */
+import type { IconType } from "react-icons";
+import type { HTMLAttributes } from "astro/types";
+
+interface Props extends HTMLAttributes<"input"> {
+  id: string;
+  label: string;
+  Icon: IconType;
+  hint?: string;
+  /** Text shown inside the field before the value, e.g. "@". */
+  prefix?: string;
+}
+
+const { id, label, Icon, hint, prefix, ...input } = Astro.props;
+---
+
+<div class="space-y-1.5">
+  <label for={id} class="block text-sm font-medium text-wine-900">{label}</label>
+  <div
+    class="group flex h-13 items-center gap-2.5 rounded-2xl border-[1.5px] border-wine-600/15 bg-cream-50 px-4 transition-[border-color,box-shadow] focus-within:border-wine-600 focus-within:shadow-[0_0_0_4px] focus-within:shadow-wine-600/12"
+  >
+    <Icon className="size-5 shrink-0 text-wine-400 transition-colors group-focus-within:text-wine-600" aria-hidden="true" />
+    {prefix && <span class="-mr-1.5 font-semibold text-wine-600">{prefix}</span>}
+    <input
+      id={id}
+      name={id}
+      aria-describedby={hint ? `${id}-hint` : undefined}
+      class="h-full min-w-0 flex-1 bg-transparent text-base text-wine-950 placeholder:text-wine-950/35 focus:outline-none"
+      {...input}
+    />
+  </div>
+  {hint && <p id={`${id}-hint`} class="text-xs text-wine-950/55">{hint}</p>}
+</div>

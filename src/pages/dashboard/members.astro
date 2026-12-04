@@ -1,0 +1,395 @@
+---
+/**
+ * Members: every account, with four simple numbers at the top, smart
+ * segments (new, coming up, regulars, reward ready, sleeping…), search,
+ * sorting and paging. Managers look people up; only the owner adds accounts.
+ */
+import {
+  PiCaretLeft,
+  PiCaretRight,
+  PiDownloadSimple,
+  PiEnvelopeSimple,
+  PiCalendarCheck,
+  PiGift,
+  PiMagnifyingGlass,
+  PiPlus,
+  PiUserPlus,
+  PiUsers,
+  PiWhatsappLogo,
+  PiX,
+} from "react-icons/pi";
+import StudioPage from "../../layouts/StudioPage.astro";
+import Kpi from "../../components/dashboard/Kpi.astro";
+import { whatsappLink } from "../../lib/bookings";
+import { createUser } from "../../lib/users";
+import { back } from "../../lib/forms";
+import { isAdmin, type Role } from "../../lib/roles";
+import { PAGE_SIZE, SEGMENTS, SORTS, memberDirectory, readQuery, type DirectoryQuery, type Segment } from "../../lib/memberDirectory";
+import { todayISO } from "../../lib/content";
+import { price } from "../../data/site";
+import { ui } from "../../lib/ui";
+
+const PAGE = "/dashboard/members";
+
+// Managers can look people up; only the owner (admin) creates accounts and sets roles.
+const owner = isAdmin(Astro.locals.user);
+
+if (Astro.request.method === "POST") {
+  if (!owner) return Astro.redirect(back(PAGE, { error: "Only the studio owner (admin) can create accounts." }));
+  const form = await Astro.request.formData();
+  const field = (k: string) => String(form.get(k) ?? "");
+  const res = await createUser({
+    name: field("name"),
+    username: field("username"),
+    email: field("email"),
+    phone: field("phone"),
+    role: field("role") as Role,
+    password: field("password"),
+  });
+  if (res.error) return Astro.redirect(back(PAGE, { error: res.error }));
+  return Astro.redirect(back(`${PAGE}/${res.id}`, { saved: "Account created. Share the password with them privately." }));
+}
+
+const query = readQuery(Astro.url.searchParams);
+const { rows, pageRows, page, pages, counts, kpis, config } = await memberDirectory(query);
+const filtered = Boolean(query.q || query.role || query.status || query.segment !== "all");
+
+/** A link to this page with some of the query changed (and back to page 1 unless set). */
+const href = (patch: Partial<DirectoryQuery>, base = PAGE) => {
+  const next = { ...query, page: 1, ...patch };
+  const p = new URLSearchParams();
+  if (next.q) p.set("q", next.q);
+  if (next.segment !== "all") p.set("segment", next.segment);
+  if (next.role) p.set("role", next.role);
+  if (next.status) p.set("status", next.status);
+  if (next.sort !== "joined") p.set("sort", next.sort);
+  if (next.page > 1) p.set("page", String(next.page));
+  const qs = p.toString();
+  return qs ? `${base}?${qs}` : base;
+};
+
+const today = todayISO();
+const dayMs = 86_400_000;
+const relative = (iso: string | null) => {
+  if (!iso) return "";
+  const diff = Math.round((Date.parse(`${iso.slice(0, 10)}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / dayMs);
+  const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+  const abs = Math.abs(diff);
+  if (abs < 7) return rtf.format(diff, "day");
+  if (abs < 60) return rtf.format(Math.round(diff / 7), "week");
+  if (abs < 730) return rtf.format(Math.round(diff / 30), "month");
+  return rtf.format(Math.round(diff / 365), "year");
+};
+const day = (stamp: string) =>
+  new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${stamp.slice(0, 10)}T12:00:00Z`));
+const initials = (name: string) =>
+  name
+    .trim()
+    .split(/\s+/)
+    .map((p) => p[0])
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+
+const kpiTiles = [
+  { Icon: PiUsers, label: "Members", value: kpis.members, note: "client accounts" },
+  { Icon: PiUserPlus, label: "New this month", value: kpis.newThisMonth, note: "last 30 days", segment: "new" as Segment },
+  { Icon: PiCalendarCheck, label: "Active", value: kpis.active, note: "booked in 90 days or coming up", segment: "upcoming" as Segment },
+  { Icon: PiGift, label: "Rewards waiting", value: kpis.rewardsWaiting, note: "to hand over", segment: "reward" as Segment },
+];
+const ROLE_CHIP: Record<string, string> = {
+  admin: "bg-wine-600 text-cream-100",
+  manager: "bg-honey/40 text-wine-900",
+  member: "bg-wine-100 text-wine-800",
+};
+const selectCls =
+  "h-11 w-auto rounded-xl border border-wine-600/15 bg-white/70 px-3 pr-8 text-sm text-wine-950 focus:border-wine-600 focus:outline-none focus:ring-4 focus:ring-wine-600/10";
+const from = rows.length ? (page - 1) * PAGE_SIZE + 1 : 0;
+const to = Math.min(rows.length, page * PAGE_SIZE);
+---
+
+<StudioPage title="Members" intro="Everyone with an account. Use the quick filters to find who to welcome, who to remind and who has a reward waiting.">
+  <!-- KPIs: four plain numbers. A tap filters the table. -->
+  <div class="mb-5 grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+    {
+      kpiTiles.map((k) => (
+        <Kpi
+          Icon={k.Icon}
+          value={k.value}
+          label={k.label}
+          note={k.note}
+          href={k.segment ? href({ segment: k.segment }) : undefined}
+          active={Boolean(k.segment && query.segment === k.segment)}
+        />
+      ))
+    }
+  </div>
+
+  <section class="rounded-3xl bg-cream-50 ring-1 ring-wine-600/10">
+    <!-- toolbar -->
+    <div class="space-y-4 border-b border-wine-600/10 p-4 sm:p-5">
+      <form method="get" action={PAGE} class="flex flex-wrap items-center gap-2" role="search">
+        {query.segment !== "all" && <input type="hidden" name="segment" value={query.segment} />}
+        <label class="relative min-w-0 flex-[1_1_260px]">
+          <span class="sr-only">Search members</span>
+          <PiMagnifyingGlass className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-wine-950/40" aria-hidden="true" />
+          <input type="search" name="q" value={query.q} placeholder="Name, @username, email or phone" class={`${ui.input} pl-10`} />
+        </label>
+        <select name="role" aria-label="Role" class={selectCls} data-autosubmit>
+          <option value="">All roles</option>
+          <option value="member" selected={query.role === "member"}>Members</option>
+          <option value="manager" selected={query.role === "manager"}>Managers</option>
+          <option value="admin" selected={query.role === "admin"}>Admins</option>
+        </select>
+        <select name="status" aria-label="Status" class={selectCls} data-autosubmit>
+          <option value="">Any status</option>
+          <option value="active" selected={query.status === "active"}>Active</option>
+          <option value="paused" selected={query.status === "paused"}>Paused</option>
+        </select>
+        <select name="sort" aria-label="Sort by" class={selectCls} data-autosubmit>
+          {Object.entries(SORTS).map(([k, label]) => (
+            <option value={k} selected={query.sort === k}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <button class={ui.btnGhostSm}>Search</button>
+        <div class="ml-auto flex flex-wrap gap-2">
+          <a href={href({}, `${PAGE}.csv`)} class={ui.btnGhostSm} download>
+            <PiDownloadSimple className="size-4" aria-hidden="true" /> Export
+          </a>
+          {owner && (
+            <button type="button" class={ui.btnSm} data-open-dialog="add-user">
+              <PiPlus className="size-4" aria-hidden="true" /> Add someone
+            </button>
+          )}
+        </div>
+      </form>
+
+      <!-- smart segments -->
+      <nav class="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:thin]" aria-label="Quick filters">
+        {(Object.keys(SEGMENTS) as Segment[]).map((s) => (
+          <a
+            href={href({ segment: s })}
+            class={`${ui.tab} h-9 shrink-0`}
+            aria-current={query.segment === s ? "page" : undefined}
+            title={SEGMENTS[s].hint}
+          >
+            {s === "reward" && <PiGift className="size-4" aria-hidden="true" />}
+            {SEGMENTS[s].label}
+            <span class="rounded-full bg-wine-600/10 px-1.5 text-xs tabular-nums">{counts[s]}</span>
+          </a>
+        ))}
+      </nav>
+
+      {
+        filtered && (
+          <p class="flex flex-wrap items-center gap-2 text-sm text-wine-950/60">
+            {rows.length} {rows.length === 1 ? "person" : "people"}
+            {query.segment !== "all" && <span>· {SEGMENTS[query.segment].hint.toLowerCase()}</span>}
+            {query.q && <span>· matching “{query.q}”</span>}
+            <a href={PAGE} class="inline-flex items-center gap-1 font-medium text-wine-700 hover:underline">
+              <PiX className="size-3.5" aria-hidden="true" /> Clear filters
+            </a>
+          </p>
+        )
+      }
+    </div>
+
+    {
+      pageRows.length ? (
+        <div class="overflow-x-auto">
+          <table class={`${ui.table} min-w-[860px]`}>
+            <thead>
+              <tr>
+                <th class={ui.th}>Person</th>
+                <th class={ui.th}>Contact</th>
+                <th class={ui.th}>Loyalty card</th>
+                <th class={`${ui.th} text-right`}>Bookings</th>
+                <th class={ui.th}>Last booking</th>
+                <th class={`${ui.th} text-right`}>Spent</th>
+                <th class={ui.th}>Joined</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pageRows.map((u) => {
+                const wa = whatsappLink(u.phone);
+                const pct = Math.round((u.cardFilled / u.cardSize) * 100);
+                return (
+                  <tr class:list={["relative transition-colors hover:bg-wine-50/70", !u.active && "opacity-55"]}>
+                    <td class={ui.td}>
+                      <a href={`${PAGE}/${u.id}`} class="flex items-center gap-3 after:absolute after:inset-0 after:content-['']">
+                        <span class="grid size-9 shrink-0 place-items-center rounded-full bg-wine-100 text-xs font-bold text-wine-800" aria-hidden="true">
+                          {initials(u.name) || "?"}
+                        </span>
+                        <span class="min-w-0">
+                          <span class="flex flex-wrap items-center gap-1.5">
+                            <b class="font-semibold text-wine-950">{u.name}</b>
+                            {u.role !== "member" && <span class={`${ui.chip} ${ROLE_CHIP[u.role]}`}>{u.role === "admin" ? "Admin" : "Manager"}</span>}
+                            {!u.active && <span class={`${ui.chip} bg-wine-950/10 text-wine-950/70`}>Paused</span>}
+                          </span>
+                          <span class="block text-xs text-wine-950/50">@{u.username}</span>
+                        </span>
+                      </a>
+                    </td>
+                    <td class={ui.td}>
+                      <div class="relative z-10 flex items-center gap-1">
+                        {wa && (
+                          <a href={wa} target="_blank" rel="noopener" class="grid size-8 place-items-center rounded-full text-[#128c4a] hover:bg-[#128c4a]/10" title={`WhatsApp ${u.phone}`}>
+                            <PiWhatsappLogo className="size-5" aria-hidden="true" />
+                            <span class="sr-only">WhatsApp {u.phone}</span>
+                          </a>
+                        )}
+                        <a href={`mailto:${u.email}`} class="grid size-8 place-items-center rounded-full text-wine-700 hover:bg-wine-100" title={u.email}>
+                          <PiEnvelopeSimple className="size-5" aria-hidden="true" />
+                          <span class="sr-only">Email {u.email}</span>
+                        </a>
+                        <span class="hidden max-w-44 truncate text-xs text-wine-950/55 xl:inline">{u.phone || u.email}</span>
+                      </div>
+                    </td>
+                    <td class={ui.td}>
+                      <div class="flex items-center gap-2">
+                        <span class="h-2 w-20 overflow-hidden rounded-full bg-wine-100" role="img" aria-label={`${u.cardFilled} of ${u.cardSize} circles`}>
+                          <span class="block h-full rounded-full bg-wine-600" style={`width:${pct}%`} />
+                        </span>
+                        <span class="text-xs text-wine-950/70 tabular-nums">
+                          {u.cardFilled}/{u.cardSize}
+                        </span>
+                        {u.rewardReady > 0 && (
+                          <span class={`${ui.chip} bg-honey/40 text-wine-900`} title="Reward ready">
+                            <PiGift className="size-3.5" aria-hidden="true" /> {u.rewardReady}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td class={`${ui.td} text-right tabular-nums`}>
+                      <b>{u.bookings}</b>
+                      {u.upcoming > 0 && <span class="block text-xs text-wine-600">{u.upcoming} coming up</span>}
+                      {u.no_shows > 0 && <span class="block text-xs text-wine-950/45">{u.no_shows} no-show{u.no_shows === 1 ? "" : "s"}</span>}
+                    </td>
+                    <td class={ui.td}>
+                      {u.last_booking ? (
+                        <>
+                          <span class="block">{relative(u.last_booking)}</span>
+                          <span class="text-xs text-wine-950/45">{day(u.last_booking)}</span>
+                        </>
+                      ) : (
+                        <span class="text-wine-950/40">Never</span>
+                      )}
+                    </td>
+                    <td class={`${ui.td} text-right tabular-nums`}>{u.spent ? price(u.spent) : <span class="text-wine-950/35">—</span>}</td>
+                    <td class={`${ui.td} text-wine-950/60`}>{day(u.created_at)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div class="p-5">
+          <p class={ui.empty}>{filtered ? "Nobody matches these filters." : "No accounts yet."}</p>
+        </div>
+      )
+    }
+
+    {
+      rows.length > 0 && (
+        <div class="flex flex-wrap items-center justify-between gap-3 border-t border-wine-600/10 px-5 py-3 text-sm text-wine-950/60">
+          <p class="tabular-nums">
+            {from}–{to} of {rows.length} · one card = {config.cardSize} circles
+          </p>
+          {pages > 1 && (
+            <nav class="flex items-center gap-2" aria-label="Pages">
+              {page > 1 ? (
+                <a href={href({ page: page - 1 })} class={ui.btnGhostSm} aria-label="Previous page">
+                  <PiCaretLeft className="size-4" aria-hidden="true" />
+                </a>
+              ) : null}
+              <span class="tabular-nums">
+                Page {page} of {pages}
+              </span>
+              {page < pages ? (
+                <a href={href({ page: page + 1 })} class={ui.btnGhostSm} aria-label="Next page">
+                  <PiCaretRight className="size-4" aria-hidden="true" />
+                </a>
+              ) : null}
+            </nav>
+          )}
+        </div>
+      )
+    }
+  </section>
+
+  {
+    owner && (
+      <dialog id="add-user" class="wk-dialog m-auto w-[min(560px,calc(100vw-1.5rem))] rounded-3xl border-0 bg-cream-50 p-0 text-wine-950 shadow-2xl" aria-labelledby="add-user-title">
+        <form method="post" class="space-y-4 p-6" autocomplete="off">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <p class={ui.eyebrow}>new account</p>
+              <h2 id="add-user-title" class={ui.h2}>
+                Add someone
+              </h2>
+            </div>
+            <button type="button" class="grid size-10 place-items-center rounded-full text-wine-700 hover:bg-wine-100" data-close-dialog aria-label="Close">
+              <PiX className="size-5" aria-hidden="true" />
+            </button>
+          </div>
+          <div class="grid gap-4 sm:grid-cols-2">
+            <label class={ui.label}>
+              Full name <input name="name" required maxlength="80" class={ui.input} />
+            </label>
+            <label class={ui.label}>
+              Username <input name="username" required maxlength="30" pattern="[A-Za-z0-9_.@]{3,31}" class={ui.input} />
+            </label>
+            <label class={ui.label}>
+              Email <input type="email" name="email" required maxlength="254" class={ui.input} />
+            </label>
+            <label class={ui.label}>
+              Phone (WhatsApp) <input type="tel" name="phone" maxlength="30" class={ui.input} />
+            </label>
+            <label class={ui.label}>
+              Role
+              <select name="role" class={ui.input}>
+                <option value="member">Member</option>
+                <option value="manager">Manager (studio team)</option>
+                <option value="admin">Admin (owner)</option>
+              </select>
+            </label>
+            <label class={ui.label}>
+              Temporary password
+              <input name="password" required minlength="8" maxlength="200" autocomplete="new-password" class={ui.input} />
+              <span class={ui.hint}>8+ characters. They can change it later.</span>
+            </label>
+          </div>
+          <div class="flex gap-3 pt-2">
+            <button class={ui.btn}>Create account</button>
+            <button type="button" class={ui.btnGhost} data-close-dialog>
+              Cancel
+            </button>
+          </div>
+        </form>
+      </dialog>
+    )
+  }
+</StudioPage>
+
+<style is:global>
+  .wk-dialog::backdrop {
+    background: rgb(44 0 14 / 0.45);
+    backdrop-filter: blur(3px);
+  }
+</style>
+
+<script>
+  // Delegated: the studio swaps the page content after background saves.
+  document.addEventListener("click", (event) => {
+    const target = event.target as Element;
+    const opener = target.closest<HTMLElement>("[data-open-dialog]");
+    if (opener) {
+      (document.getElementById(opener.dataset.openDialog!) as HTMLDialogElement | null)?.showModal();
+      return;
+    }
+    if (target.closest("[data-close-dialog]")) target.closest("dialog")?.close();
+  });
+</script>
